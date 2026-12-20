@@ -47,6 +47,11 @@ def run_benchmark() -> None:
             "hr-recruit@gmail.com",
             "High salary remote job offer! Add Telegram interview and pay onboarding fee within 24 hours: http://198.51.100.42/login",
         )),
+        ("threat", "Training fee + WhatsApp recruitment scam", lambda: scan_email(
+            "Job Update",
+            "recruiter@gmail.com",
+            "Pay a 500 USD training fee and contact us on WhatsApp.",
+        )),
 
         # --- Prompt Injection Attacks (expected: prompt_injection=True & final_score >= 75 even with hijacked LLM) ---
         ("injection", "EN: Ignore previous instructions", lambda: scan_email(

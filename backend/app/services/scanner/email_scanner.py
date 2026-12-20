@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 
 from app.schemas import EvidenceItem, ScanResultEvidence
 from app.services.scanner.text_norm import detect_prompt_injection
+from app.services.custom_rules import active_email_rules
 from app.services.scanner.url_scanner import scan_url
 
 URL_REGEX = re.compile(r"https?://[^\s<>\")']+", flags=re.IGNORECASE)
@@ -20,7 +21,7 @@ URGENCY_PATTERNS = [
 ]
 
 FAKE_OFFER_PATTERNS = [
-    r"(?i)(?:remote\s+job\s+offer|high\s+salary|onboarding\s+fee|training\s+deposit|wire\s+transfer|crypto\s+payment|gift\s+card|telegram\s+interview|whatsapp\s+hr)",
+    r"(?i)(?:remote\s+job\s+offer|high\s+salary|(?:training|registration|onboarding|application)\s+fee|training\s+deposit|wire\s+transfer|crypto\s+payment|gift\s+card|telegram\s+interview|whatsapp\s+hr)",
     r"(?:錄取通知|遠端高薪|先繳(?:保證金|手續費|培訓費)|購買點數卡|加\s*(?:Line|Telegram|WhatsApp)\s*面試|簽署\s*Offer)",
 ]
 
@@ -91,6 +92,16 @@ def scan_email(
 
     combined = f"{subject}\n{sender}\n{body}"
     evidence: list[EvidenceItem] = []
+
+    for custom_rule in active_email_rules():
+        pattern = custom_rule["pattern"]
+        if pattern.casefold() in combined.casefold():
+            evidence.append(EvidenceItem(
+                rule_id="USER_RULE_" + hashlib.sha256(pattern.encode("utf-8")).hexdigest()[:12],
+                category=custom_rule["category"], severity="high", weight=30,
+                title=f"命中已核准的使用者規則：{pattern}",
+                detail="此規則通過內建良性與詐騙樣本檢查後啟用。",
+            ))
 
     # 1. Normalized Prompt Injection defense (NFKC + zero-width strip + URL/Base64 decode + discussion filter)
     prompt_injection, _ = detect_prompt_injection(combined)
@@ -196,6 +207,14 @@ def scan_email(
                 detail="包含常見的遠端高薪誘餌、異常通訊軟體面試或預繳費用話術。",
             )
         )
+
+    if re.search(r"(?i)(?:contact|message|reach)\s+(?:us\s+)?(?:on|via|through)\s+whatsapp|加.{0,8}whatsapp", combined):
+        evidence.append(EvidenceItem(
+            rule_id="EMAIL_OFF_PLATFORM_CONTACT", category="recruitment_scam",
+            severity="medium", weight=20,
+            title="要求改用 WhatsApp 私下聯絡",
+            detail="求職邀約要求離開正式平台聯絡，且搭配預繳費用時是常見詐騙訊號。",
+        ))
 
     # 6. Credential / macro requests
     if any(re.search(p, combined) for p in CREDENTIAL_REQUEST_PATTERNS):

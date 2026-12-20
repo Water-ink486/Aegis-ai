@@ -14,11 +14,19 @@ Most "AI antivirus" demos blindly send raw text/files to an LLM and ask *"is thi
 `DETECT → ANALYZE → DECIDE → RESPOND → RECOVER → LEARN`
 
 1. **Evidence Engine Before LLM** — Deterministic static scanners produce verifiable evidence (`SHA-256`, double-extension spoofing, RTLO tricks, MZ magic-byte mismatch, Shannon entropy, Punycode/IDN homographs, fake job-offer signals, and prompt-injection patterns).
-2. **Zero-Execution AI Sandbox** — The AI Brain receives structured evidence wrapped in `<untrusted_evidence>` delimiters and must return a bounded JSON schema. It has **no permission** to run shell commands or delete files.
+2. **Zero-Execution AI Sandbox** — The AI Brain receives structured evidence wrapped in `<untrusted_context>` delimiters and must return a bounded JSON schema. It has **no permission** to run shell commands or delete files.
 3. **Prompt Injection Defense** — The Policy Gate locks `final_score >= 75` (`HIGH`) when deterministic rules detect an instruction-style prompt injection. LLM-only suspicion can raise the score but does not trigger the lock without rule corroboration, which reduces false positives on articles discussing injection.
 4. **Human-in-the-Loop Reversible Quarantine** — High-impact file actions require explicit user confirmation (`confirmed: true`). Files are moved to `backend/data/quarantine/<id>.quarantined` (never deleted) and restored only after **SHA-256 integrity verification**.
-5. **MEMORY → LEARN (Adaption Ready)** — User feedback (`true_positive` / `false_positive`) is recorded in SQLite, surfaced as similar historical memories on future scans, and exportable as JSON/Markdown datasets for adaptive improvement.
+5. **MEMORY → LEARN** — User feedback is recorded in SQLite. A missed-threat report can create an AI rule suggestion; a human must validate and activate it. Candidate phrases are checked against benign and scam samples first, and a benign match blocks activation. Active custom rules are applied to later email scans. Feedback and reports remain exportable as JSON/Markdown.
 6. **Read-Only Host Posture & Real-Time WATCH** — Reads Windows Defender, Firewall, and Startup entry counts without modifying OS settings, and monitors a folder in real time with `watchdog` + Server-Sent Events (SSE).
+
+---
+
+## AI Explanations, Rule Review, and Reports
+
+Scan results can include separate plain-language, large-text senior, and technical explanations, plus source-grounded semantic evidence. The AI may adjust risk only within the policy gate; rule suggestions never change the scanner until a person validates them. Daily and weekly event summaries use redacted event data. The assistant keeps recent turns for follow-up questions and offers a false-alarm check-in without changing the allowlist.
+
+Rule suggestions are evaluated against built-in benign email examples and scam examples. Suggestions that match benign examples or fail the scam sample check are rejected; matching rules become active on subsequent email scans only after human approval.
 
 ---
 

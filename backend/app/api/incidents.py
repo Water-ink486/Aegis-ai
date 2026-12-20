@@ -231,8 +231,17 @@ def review_rule_suggestion(suggestion_id: str, payload: RuleSuggestionReviewRequ
             raise HTTPException(status_code=404, detail="找不到規則建議")
         if row["status"] != "pending":
             raise HTTPException(status_code=409, detail="這條建議已經審核")
+        if payload.status == "approved":
+            from app.services.custom_rules import validate_rule
+            passed, reason = validate_rule(row["category"], row["pattern"])
+            if not passed:
+                raise HTTPException(status_code=422, detail=f"規則未啟用：{reason}")
+            conn.execute(
+                "INSERT INTO custom_rules (id, suggestion_id, category, pattern, created_at) VALUES (?, ?, ?, ?, ?)",
+                (str(uuid.uuid4()), suggestion_id, row["category"], row["pattern"], now),
+            )
         conn.execute("UPDATE rule_suggestions SET status = ?, reviewed_at = ? WHERE id = ?", (payload.status, now, suggestion_id))
-        log_audit(conn, actor="user", action="rule_suggestion_review", incident_id=row["incident_id"], detail={"status": payload.status})
+        log_audit(conn, actor="user", action="rule_suggestion_review", incident_id=row["incident_id"], detail={"status": payload.status, "validation": "passed" if payload.status == "approved" else "not_run"})
         conn.commit()
     return RuleSuggestionResponse(
         id=row["id"], incident_id=row["incident_id"], category=row["category"], pattern=row["pattern"],

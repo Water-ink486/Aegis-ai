@@ -74,11 +74,12 @@ const I18N = {
     fb_false: "標記誤判",
     fb_missed: "漏報：其實是詐騙",
     fb_appeal: "申訴誤報",
-    rule_review_title: "AI 規則建議（待審，不會自動套用）",
-    rule_approve: "核准建議（待測試）",
+    rule_review_title: "AI 規則建議（通過樣本驗證後才啟用）",
+    rule_approve: "驗證並啟用",
     rule_reject: "拒絕",
     rule_pending: "待人工審查",
-    rule_added: "AI 建議已加入待審清單；目前不會改變掃描規則。",
+    rule_added: "建議已加入待審清單。",
+    rule_review_notice: "按「驗證並啟用」會先比對良性與詐騙樣本；命中良性樣本的建議會被拒絕。",
     rule_unavailable: "回饋已記錄；這次沒有產生可供審查的規則建議。",
     rule_review_notice: "核准只記錄人工審查結果；規則經測試並手動加入前，不會影響掃描。",
     rule_counterexamples: "反例",
@@ -167,13 +168,13 @@ const I18N = {
     fb_false: "False Alarm",
     fb_missed: "Missed scam",
     fb_appeal: "Appeal false alarm",
-    rule_review_title: "AI rule suggestions (review only; never auto-applied)",
-    rule_approve: "Approve for testing",
+    rule_review_title: "AI rule suggestions (activated only after sample checks)",
+    rule_approve: "Validate and activate",
     rule_reject: "Reject",
     rule_pending: "Pending review",
     rule_added: "Suggestion added to the review queue; active scanning rules are unchanged.",
     rule_unavailable: "Feedback was saved, but no reviewable rule suggestion was generated.",
-    rule_review_notice: "Approval records human review only. Scanning stays unchanged until a rule is tested and added manually.",
+    rule_review_notice: "Validate and activate runs benign and scam sample checks first; suggestions matching benign samples are rejected.",
     rule_counterexamples: "Counterexamples",
     weekly_summary: "Weekly summary",
     daily_summary: "Daily summary",
@@ -709,11 +710,21 @@ async function selectIncidentDetail(id) {
     selectIncidentDetail(inc.id);
   };
   $("#fbMissedBtn").onclick = async () => {
-    const updated = await api(`/api/incidents/${inc.id}/feedback`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ feedback: "missed_threat" }) });
-    await selectIncidentDetail(inc.id);
-    if (updated.rule_suggestion) showAlert($("#historyMessage"), t("rule_added"), true);
-    else showAlert($("#historyError"), t("rule_unavailable"), false);
-    loadRuleSuggestions().catch(() => {});
+    const button = $("#fbMissedBtn");
+    const oldText = button.textContent;
+    button.disabled = true;
+    button.textContent = state.lang === "zh" ? "AI 分析中…" : "AI analyzing…";
+    try {
+      const updated = await api(`/api/incidents/${inc.id}/feedback`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ feedback: "missed_threat" }) });
+      await selectIncidentDetail(inc.id);
+      if (updated.rule_suggestion) showAlert($("#historyMessage"), t("rule_added"), true);
+      else showAlert($("#historyError"), t("rule_unavailable"), false);
+      loadRuleSuggestions().catch(() => {});
+    } catch (err) {
+      showAlert($("#historyError"), err.message, false);
+    } finally {
+      if (button.isConnected) { button.disabled = false; button.textContent = oldText; }
+    }
   };
   $("#fbAppealBtn").onclick = async () => {
     await openAssistant(inc);
@@ -741,11 +752,17 @@ async function loadRuleSuggestions() {
     </div>`).join("") : "";
   host.querySelectorAll("[data-rule-review]").forEach((button) => {
     button.onclick = async () => {
-      await api(`/api/rule-suggestions/${button.dataset.ruleId}/review`, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: button.dataset.ruleReview }),
-      });
-      loadRuleSuggestions().catch(() => {});
+      button.disabled = true;
+      try {
+        await api(`/api/rule-suggestions/${button.dataset.ruleId}/review`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: button.dataset.ruleReview }),
+        });
+        loadRuleSuggestions().catch(() => {});
+      } catch (err) {
+        showAlert($("#historyError"), err.message, false);
+        button.disabled = false;
+      }
     };
   });
 }

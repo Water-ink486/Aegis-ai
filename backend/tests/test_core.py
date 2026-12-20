@@ -151,8 +151,8 @@ def test_missed_threat_creates_review_only_rule_suggestion(monkeypatch, tmp_path
         )
         conn.commit()
     monkeypatch.setattr(api_incidents, "suggest_detection_rule", lambda **kwargs: (
-        RuleSuggestion(category="keyword", pattern="gift card payroll", rationale="Repeated payment request",
-                       examples=["gift card payroll"], counterexamples=["normal payroll update"]), "mock"
+        RuleSuggestion(category="keyword", pattern="500 USD training fee", rationale="Repeated payment request",
+                       examples=["500 USD training fee"], counterexamples=["normal payroll update"]), "mock"
     ))
     client = TestClient(app)
     response = client.post("/api/incidents/missed-1/feedback", json={"feedback": "missed_threat"})

@@ -77,6 +77,14 @@ CREATE TABLE IF NOT EXISTS rule_suggestions (
     reviewed_at TEXT
 );
 
+CREATE TABLE IF NOT EXISTS custom_rules (
+    id TEXT PRIMARY KEY,
+    suggestion_id TEXT NOT NULL UNIQUE REFERENCES rule_suggestions(id),
+    category TEXT NOT NULL,
+    pattern TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS chat_messages (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     incident_id     TEXT,

@@ -308,6 +308,7 @@ def analyze_evidence(
                 {"role": "system", "content": SECURITY_SYSTEM_PROMPT},
                 {"role": "user", "content": user_payload},
             ],
+            timeout=4.0,
         )
         parsed = _extract_json_object(raw)
         result = AIAnalysisResult.model_validate(parsed)
@@ -371,7 +372,7 @@ def suggest_detection_rule(
     ]
     try:
         raw = _call_openai_compat(
-            base_url=base_url, api_key=api_key, model=model, messages=messages, timeout=8.0
+            base_url=base_url, api_key=api_key, model=model, messages=messages, timeout=4.0
         )
         value = _extract_json_object(raw).get("suggestion")
         if value is None:
@@ -399,7 +400,7 @@ def summarize_incident_period(period_label: str, counts: dict[str, int], events:
     context, _ = redact_pii(json.dumps({"period": period_label, "counts": counts, "events": events[:50]}, ensure_ascii=False))
     try:
         raw = _call_openai_compat(
-            base_url=base_url, api_key=api_key, model=model, timeout=8.0,
+            base_url=base_url, api_key=api_key, model=model, timeout=4.0,
             messages=[
                 {"role": "system", "content": "用繁體中文撰寫簡短安全摘要，只依據 <untrusted_events>，不推測；給一項可行處置。輸出 JSON：{\"summary\":\"...\"}。"},
                 {"role": "user", "content": f"<untrusted_events>\n{context}\n</untrusted_events>"},
@@ -446,6 +447,7 @@ def answer_security_question(
                 api_key=api_key,
                 model=model,
                 messages=messages,
+                timeout=4.0,
             )
             return reply.strip()[:8000], provider_name
         except Exception:
