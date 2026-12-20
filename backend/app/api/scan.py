@@ -25,11 +25,21 @@ router = APIRouter(prefix="/api/scan", tags=["scan"])
 
 _upload_attempts: dict[str, deque[float]] = defaultdict(deque)
 _upload_lock = threading.Lock()
+_last_attempts_cleanup = 0.0
 
 
 def _check_upload_rate(ip: str) -> None:
+    global _last_attempts_cleanup
     now = time.monotonic()
     with _upload_lock:
+        if now - _last_attempts_cleanup >= min(60.0, settings.UPLOAD_RATE_WINDOW_SECONDS):
+            cutoff = now - settings.UPLOAD_RATE_WINDOW_SECONDS
+            for old_ip, old_attempts in list(_upload_attempts.items()):
+                while old_attempts and old_attempts[0] <= cutoff:
+                    old_attempts.popleft()
+                if not old_attempts:
+                    del _upload_attempts[old_ip]
+            _last_attempts_cleanup = now
         attempts = _upload_attempts[ip]
         while attempts and now - attempts[0] >= settings.UPLOAD_RATE_WINDOW_SECONDS:
             attempts.popleft()

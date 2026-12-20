@@ -29,9 +29,11 @@ BRAND_IMPERSONATION_HINTS = {
 }
 OFFICIAL_BRAND_DOMAINS = {
     "microsoft.com", "microsoftonline.com", "live.com", "office.com", "outlook.com",
-    "google.com", "google.co.uk", "gmail.com", "apple.com", "icloud.com",
-    "paypal.com", "github.com", "linkedin.com", "slack.com", "notion.so", "docusign.com",
+    "microsoft.com.tw", "google.com", "google.co.uk", "google.com.tw", "gmail.com",
+    "apple.com", "apple.com.tw", "icloud.com", "paypal.com", "github.com", "github.io",
+    "linkedin.com", "slack.com", "notion.so", "docusign.com",
 }
+COMMON_WORD_DOMAINS = {"apples.com", "motion.com", "apply.com", "stack.com", "black.com"}
 
 
 def _is_local_address(host: str) -> bool:
@@ -50,6 +52,8 @@ def _is_local_address(host: str) -> bool:
 
 
 def _looks_like_brand_typosquat(host: str, brand: str) -> bool:
+    if len(brand) < 6 or host in COMMON_WORD_DOMAINS:
+        return False
     compact = host.replace(".", "").replace("-", "")
     normalized = compact.replace("rn", "m").replace("1", "l").replace("0", "o")
     if brand in normalized and brand not in compact:
@@ -57,7 +61,7 @@ def _looks_like_brand_typosquat(host: str, brand: str) -> bool:
     # Catch one-edit variants such as paypaI / paypa1 while bounding work to short labels.
     for label in host.split(".")[:-1]:
         token = re.sub(r"[^a-z0-9]", "", label)
-        if len(token) < 4 or len(token) > 18:
+        if len(token) < 6 or len(token) > 18:
             continue
         if abs(len(token) - len(brand)) > 1:
             continue
@@ -70,6 +74,15 @@ def _looks_like_brand_typosquat(host: str, brand: str) -> bool:
         if previous[-1] == 1:
             return True
     return False
+
+
+def _contains_brand_token(host: str, brand: str) -> bool:
+    labels = re.split(r"[.-]", host)
+    recognized_suffixes = ("secure", "login", "signin", "verify", "account", "support", "help")
+    return any(
+        label == brand or any(label == brand + suffix for suffix in recognized_suffixes)
+        for label in labels
+    )
 
 
 def _is_public_host(host: str) -> bool:
@@ -293,7 +306,8 @@ def scan_url(
     # 8. Brand lookalike + phishing keywords
     matched_brands = [] if official_host else [
         b for b in BRAND_IMPERSONATION_HINTS
-        if (b in host or _looks_like_brand_typosquat(host, b)) and not host.endswith(f"{b}.com")
+        if (_contains_brand_token(host, b) or _looks_like_brand_typosquat(host, b))
+        and not host.endswith(f"{b}.com")
     ]
     matched_keywords = [k for k in PHISHING_KEYWORDS if k in host or k in path_and_query]
     if matched_brands:

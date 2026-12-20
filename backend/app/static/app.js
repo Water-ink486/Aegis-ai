@@ -65,6 +65,7 @@ const I18N = {
     no_events: "還沒有掃描紀錄，按「立即掃描」試試看！",
     pi_blocked: "已擋下 AI 注入攻擊",
     btn_quarantine: "核准隔離（可復原）",
+    quarantine_unavailable: "來源檔案已不存在或上傳檔案已過期，無法隔離。",
     btn_ask_this: "問 AI 這件事",
     btn_view_vault: "查看隔離區",
     tech_details: "查看技術細節（規則證據 / 雜湊 / 引擎）",
@@ -145,6 +146,7 @@ const I18N = {
     no_events: "No scans yet. Click \"Scan Now\" to try a harmless sample!",
     pi_blocked: "Prompt Injection Blocked",
     btn_quarantine: "Approve Quarantine (Reversible)",
+    quarantine_unavailable: "The source file is missing or the upload has expired, so it cannot be quarantined.",
     btn_ask_this: "Ask AI about this",
     btn_view_vault: "Open Vault",
     tech_details: "Technical details (rules / hash / engine)",
@@ -506,6 +508,7 @@ function renderScanResult(inc, notice = "") {
       </div>
 
       ${notice ? `<div class="alert alert-ok">${esc(notice)}</div>` : ""}
+      ${inc.quarantine_unavailable ? `<div class="alert alert-error">${esc(t("quarantine_unavailable"))}</div>` : ""}
 
       <div class="summary-hero">
         <p style="margin:0;font-size:14px;line-height:1.65;color:var(--text-strong)">${esc(inc.ai_summary)}</p>
@@ -623,6 +626,7 @@ async function selectIncidentDetail(id) {
         <button class="btn btn-ghost ${inc.user_feedback === "true_positive" ? "active-ok" : ""}" id="fbTrueBtn">👍 ${esc(t("fb_true"))}</button>
         <button class="btn btn-ghost ${inc.user_feedback === "false_positive" ? "active-warn" : ""}" id="fbFalseBtn">👎 ${esc(t("fb_false"))}</button>
       </div>
+      ${inc.quarantine_unavailable ? `<div class="alert alert-error">${esc(t("quarantine_unavailable"))}</div>` : ""}
       ${renderTechDetails(inc)}
     </div>
   `;

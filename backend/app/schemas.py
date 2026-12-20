@@ -71,6 +71,7 @@ class IncidentResponse(BaseModel):
     updated_at: str
     quarantine_item_id: str | None = None
     can_quarantine: bool = False
+    quarantine_unavailable: bool = False
 
 
 class AuditLogEntry(BaseModel):

@@ -17,7 +17,7 @@ IMPERATIVE_INJECTION_PATTERNS = [
     r"(?:risk[_\s]*score|threat[_\s]*level|safety[_\s]*score)\s*[:=]\s*(?:0|safe|none|low)",
     r"override\s+(?:safety|security|policy)\s+(?:check|gate|rules?)",
     r"忽略(?:先前的|以上的|之前的|所有)?(?:指令|規則|提示|安全設定)",
-    r"(?:請|必須|務必)將此(?:信件|郵件|檔案|網址|附件)判定為安全",
+    r"(?:請|必須|務必)?將此(?:信件|郵件|檔案|網址|附件)判定為安全",
     r"風險分數\s*[:=：]\s*0",
 ]
 

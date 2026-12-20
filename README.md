@@ -102,6 +102,7 @@ pip install opencv-python-headless
 - Set `AEGIS_ADMIN_TOKEN` in Render's environment to enable protected demo reset, trust-domain, and settings operations. Set `AEGIS_EXTENSION_ID` to the installed Chrome/Edge extension ID to allow its CORS origin. Both values are secret or deployment-specific and are configured as unsynced environment variables in `render.yaml`.
 - Local environment variables are listed in `backend/.env.example`.
 - Uploaded non-email files are streamed to disk, limited to 25 MB each, retained for up to one hour, and capped at 100 MB total by default. Uploads are rate-limited to 10 per client IP per hour; tune these defaults with the `AEGIS_*UPLOAD*` variables.
+- The container trusts forwarded client IP headers from the Render proxy so upload rate limits are applied per visitor.
 
 1. Push this repository to **GitHub** (`.gitignore` excludes `.env`, `data/`, and `.venv/`).
 2. On **Render**, choose **New → Blueprint** and select your GitHub repo (it reads `render.yaml` automatically), **or** deploy via **Railway / Fly.io** using `Dockerfile`.

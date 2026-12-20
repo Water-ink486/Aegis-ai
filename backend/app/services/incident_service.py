@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from pathlib import Path
 from typing import Any
 
 from app.db import get_conn, log_audit, utc_now_iso
@@ -28,11 +29,12 @@ def row_to_incident(row: Any, quarantine_item_id: str | None = None) -> Incident
     post_click_raw = json.loads(row["post_click_steps_json"] if "post_click_steps_json" in row.keys() and row["post_click_steps_json"] else "[]")
     pii_cnt = int(row["pii_redacted_count"]) if "pii_redacted_count" in row.keys() and row["pii_redacted_count"] is not None else 0
     fb_adj = int(row["feedback_adjustment"]) if "feedback_adjustment" in row.keys() and row["feedback_adjustment"] is not None else 0
-    can_quarantine = (
+    file_action_eligible = (
         row["target_type"] == "file"
         and bool(row["target_path"])
         and row["status"] in ("open", "restored")
     )
+    can_quarantine = bool(file_action_eligible and Path(row["target_path"]).is_file())
     return IncidentResponse(
         id=row["id"],
         source=row["source"],
@@ -61,6 +63,7 @@ def row_to_incident(row: Any, quarantine_item_id: str | None = None) -> Incident
         updated_at=row["updated_at"],
         quarantine_item_id=quarantine_item_id,
         can_quarantine=can_quarantine,
+        quarantine_unavailable=bool(file_action_eligible and not can_quarantine),
     )
 
 
