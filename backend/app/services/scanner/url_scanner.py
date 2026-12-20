@@ -27,6 +27,49 @@ PHISHING_KEYWORDS = {
 BRAND_IMPERSONATION_HINTS = {
     "microsoft", "google", "apple", "paypal", "github", "linkedin", "slack", "notion", "docusign",
 }
+OFFICIAL_BRAND_DOMAINS = {
+    "microsoft.com", "microsoftonline.com", "live.com", "office.com", "outlook.com",
+    "google.com", "google.co.uk", "gmail.com", "apple.com", "icloud.com",
+    "paypal.com", "github.com", "linkedin.com", "slack.com", "notion.so", "docusign.com",
+}
+
+
+def _is_local_address(host: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return host == "localhost" or host.endswith(".localhost")
+    if ip.is_loopback or ip.is_link_local or ip.is_unspecified:
+        return True
+    private_ranges = (
+        (ipaddress.ip_network("10.0.0.0/8"), ipaddress.ip_network("172.16.0.0/12"), ipaddress.ip_network("192.168.0.0/16"))
+        if ip.version == 4
+        else (ipaddress.ip_network("fc00::/7"),)
+    )
+    return any(ip in network for network in private_ranges)
+
+
+def _looks_like_brand_typosquat(host: str, brand: str) -> bool:
+    compact = host.replace(".", "").replace("-", "")
+    normalized = compact.replace("rn", "m").replace("1", "l").replace("0", "o")
+    if brand in normalized and brand not in compact:
+        return True
+    # Catch one-edit variants such as paypaI / paypa1 while bounding work to short labels.
+    for label in host.split(".")[:-1]:
+        token = re.sub(r"[^a-z0-9]", "", label)
+        if len(token) < 4 or len(token) > 18:
+            continue
+        if abs(len(token) - len(brand)) > 1:
+            continue
+        previous = list(range(len(brand) + 1))
+        for i, char in enumerate(token, 1):
+            current = [i]
+            for j, expected in enumerate(brand, 1):
+                current.append(min(current[-1] + 1, previous[j] + 1, previous[j - 1] + (char != expected)))
+            previous = current
+        if previous[-1] == 1:
+            return True
+    return False
 
 
 def _is_public_host(host: str) -> bool:
@@ -102,6 +145,7 @@ def scan_url(
     host = (parsed.hostname or "").lower()
     path_and_query = f"{parsed.path or ''}?{parsed.query or ''}".lower()
     evidence: list[EvidenceItem] = []
+    official_host = any(host == domain or host.endswith("." + domain) for domain in OFFICIAL_BRAND_DOMAINS)
 
     allowlist = {d.strip().lower() for d in (allowlisted_domains or []) if d.strip()}
     if host and any(host == d or host.endswith("." + d) for d in allowlist):
@@ -125,6 +169,25 @@ def scan_url(
             metadata={"host": host, "scheme": parsed.scheme},
         )
 
+    if _is_local_address(host):
+        return ScanResultEvidence(
+            target_type="url",
+            target_label=url,
+            sha256=hashlib.sha256(url.encode("utf-8")).hexdigest(),
+            rule_score=0,
+            prompt_injection=False,
+            evidence=[EvidenceItem(
+                rule_id="URL_LOCAL_ADDRESS",
+                category="baseline",
+                severity="info",
+                weight=0,
+                title="本機或私有網路位址",
+                detail="本機與私有網路網址不套用公開釣魚網域評分。",
+            )],
+            excerpt=url[:300],
+            metadata={"host": host, "scheme": parsed.scheme, "local_address": True},
+        )
+
     # 1. Plain HTTP check
     if parsed.scheme.lower() == "http":
         evidence.append(
@@ -145,7 +208,10 @@ def scan_url(
         is_ip = True
     except ValueError:
         is_ip = False
+    private_ip = False
     if is_ip:
+        private_ip = _is_local_address(host)
+    if is_ip and not private_ip:
         evidence.append(
             EvidenceItem(
                 rule_id="URL_IP_LITERAL",
@@ -225,7 +291,10 @@ def scan_url(
         )
 
     # 8. Brand lookalike + phishing keywords
-    matched_brands = [b for b in BRAND_IMPERSONATION_HINTS if b in host and not host.endswith(f"{b}.com")]
+    matched_brands = [] if official_host else [
+        b for b in BRAND_IMPERSONATION_HINTS
+        if (b in host or _looks_like_brand_typosquat(host, b)) and not host.endswith(f"{b}.com")
+    ]
     matched_keywords = [k for k in PHISHING_KEYWORDS if k in host or k in path_and_query]
     if matched_brands:
         evidence.append(

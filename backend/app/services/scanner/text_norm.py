@@ -80,7 +80,12 @@ def detect_prompt_injection(text: str) -> tuple[bool, list[str]]:
                 re.search(pattern, outside, flags=re.IGNORECASE)
                 for pattern in IMPERATIVE_INJECTION_PATTERNS
             )
-            if not outside_has_instruction:
+            quote_content = quoted.group(0)[1:-1]
+            quoted_instruction_count = sum(
+                bool(re.search(pattern, quote_content, flags=re.IGNORECASE))
+                for pattern in IMPERATIVE_INJECTION_PATTERNS
+            )
+            if not outside_has_instruction and quoted_instruction_count <= 1:
                 return False, []
 
     return True, matched

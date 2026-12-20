@@ -51,6 +51,10 @@ class Settings:
     ]
 
     MAX_UPLOAD_BYTES: int = 25 * 1024 * 1024  # 25 MB MVP safety limit
+    MAX_UPLOAD_STORAGE_BYTES: int = int(os.getenv("AEGIS_MAX_UPLOAD_STORAGE_BYTES", str(100 * 1024 * 1024)))
+    UPLOAD_RETENTION_SECONDS: int = int(os.getenv("AEGIS_UPLOAD_RETENTION_SECONDS", "3600"))
+    UPLOAD_RATE_LIMIT: int = int(os.getenv("AEGIS_UPLOAD_RATE_LIMIT", "10"))
+    UPLOAD_RATE_WINDOW_SECONDS: int = int(os.getenv("AEGIS_UPLOAD_RATE_WINDOW_SECONDS", "3600"))
     WATCH_DIR: str = get_default_watch_dir()
 
     # Public cloud demo hardening (automatically enabled on Render or via AEGIS_PUBLIC_DEMO=true)

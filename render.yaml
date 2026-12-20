@@ -7,6 +7,10 @@ services:
     envVars:
       - key: AEGIS_PUBLIC_DEMO
         value: "true"
+      - key: AEGIS_ADMIN_TOKEN
+        sync: false
+      - key: AEGIS_EXTENSION_ID
+        sync: false
       - key: AI_PROVIDER
         value: auto
       - key: ADAPTION_API_KEY

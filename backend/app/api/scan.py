@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import uuid
+import time
+import threading
+from collections import defaultdict, deque
 from pathlib import Path
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 
 from app.config import SAMPLES_DIR, UPLOADS_DIR, settings
 from app.db import get_setting
@@ -15,20 +18,58 @@ from app.schemas import (
 )
 from app.services.incident_service import run_incident_pipeline
 from app.services.scanner.email_scanner import parse_eml_bytes, scan_email
-from app.services.scanner.file_scanner import scan_file_bytes, scan_file_path
+from app.services.scanner.file_scanner import scan_file_path
 from app.services.scanner.url_scanner import scan_url
 
 router = APIRouter(prefix="/api/scan", tags=["scan"])
 
+_upload_attempts: dict[str, deque[float]] = defaultdict(deque)
+_upload_lock = threading.Lock()
+
+
+def _check_upload_rate(ip: str) -> None:
+    now = time.monotonic()
+    with _upload_lock:
+        attempts = _upload_attempts[ip]
+        while attempts and now - attempts[0] >= settings.UPLOAD_RATE_WINDOW_SECONDS:
+            attempts.popleft()
+        if len(attempts) >= settings.UPLOAD_RATE_LIMIT:
+            raise HTTPException(status_code=429, detail="上傳次數過多，請稍後再試。")
+        attempts.append(now)
+
+
+def _cleanup_uploads() -> None:
+    """Remove expired uploads, then evict oldest files until storage is under its cap."""
+    UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+    now = time.time()
+    files = sorted((p for p in UPLOADS_DIR.iterdir() if p.is_file()), key=lambda p: p.stat().st_mtime)
+    for path in files:
+        try:
+            if now - path.stat().st_mtime > settings.UPLOAD_RETENTION_SECONDS:
+                path.unlink()
+        except OSError:
+            continue
+    files = sorted((p for p in UPLOADS_DIR.iterdir() if p.is_file()), key=lambda p: p.stat().st_mtime)
+    total = sum(p.stat().st_size for p in files)
+    for path in files:
+        if total <= settings.MAX_UPLOAD_STORAGE_BYTES:
+            break
+        try:
+            size = path.stat().st_size
+            path.unlink()
+            total -= size
+        except OSError:
+            continue
+
 
 @router.post("/file", response_model=IncidentResponse)
-async def scan_uploaded_file(file: UploadFile = File(...)) -> IncidentResponse:
+async def scan_uploaded_file(request: Request, file: UploadFile = File(...)) -> IncidentResponse:
+    _check_upload_rate(request.client.host if request.client else "unknown")
     filename = Path(file.filename or "unnamed_upload.bin").name
-    data = await file.read()
-    if len(data) > settings.MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail="檔案超過 25MB MVP 掃描上限")
-
     if filename.lower().endswith(".eml"):
+        data = await file.read(settings.MAX_UPLOAD_BYTES + 1)
+        if len(data) > settings.MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="檔案超過 25MB MVP 掃描上限")
         allowlist = get_setting("allowlisted_domains", [])
         subj, sender, body, hdrs = parse_eml_bytes(data)
         scan = scan_email(
@@ -40,12 +81,25 @@ async def scan_uploaded_file(file: UploadFile = File(...)) -> IncidentResponse:
         )
         return run_incident_pipeline(scan, source="scan_eml")
 
-    # Save uploaded copy inside controlled uploads/ directory so user can demo quarantine & restore safely
+    # Stream to disk in bounded chunks; file scanner then hashes it incrementally.
+    _cleanup_uploads()
     safe_name = f"{uuid.uuid4().hex[:8]}_{filename}"
     saved_path = (UPLOADS_DIR / safe_name).resolve()
-    saved_path.write_bytes(data)
-
-    scan = scan_file_bytes(filename, data, file_path=str(saved_path))
+    total = 0
+    try:
+        with saved_path.open("wb") as output:
+            while chunk := await file.read(1024 * 1024):
+                total += len(chunk)
+                if total > settings.MAX_UPLOAD_BYTES:
+                    raise HTTPException(status_code=413, detail="檔案超過 25MB MVP 掃描上限")
+                if total > settings.MAX_UPLOAD_STORAGE_BYTES:
+                    raise HTTPException(status_code=413, detail="檔案超過上傳儲存空間上限")
+                output.write(chunk)
+        _cleanup_uploads()
+        scan = scan_file_path(saved_path)
+    except Exception:
+        saved_path.unlink(missing_ok=True)
+        raise
     return run_incident_pipeline(scan, source="scan_file")
 
 
