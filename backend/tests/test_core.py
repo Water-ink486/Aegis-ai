@@ -19,6 +19,7 @@ from app.services.scanner.email_scanner import parse_eml_bytes
 from app.services.scanner.text_norm import redact_pii
 from app.services.memory import compute_feedback_discount
 from app.db import get_conn, log_audit, verify_audit_chain
+from app.schemas import RuleSuggestion
 
 
 def test_clean_file_is_safe():
@@ -131,6 +132,39 @@ def test_llm_transport_mock_and_malformed_response_fallback(monkeypatch):
     result, provider, _ = brain.analyze_evidence(scan, "")
     assert provider == "rule_fallback"
     assert result.plain_summary
+
+
+def test_missed_threat_creates_review_only_rule_suggestion(monkeypatch, tmp_path):
+    import app.api.incidents as api_incidents
+    test_db = tmp_path / "rule_review.db"
+    monkeypatch.setattr(app_config, "DB_PATH", test_db)
+    monkeypatch.setattr(app_db, "DB_PATH", test_db)
+    app_db.init_db()
+    with get_conn() as conn:
+        conn.execute(
+            """INSERT INTO incidents
+               (id, source, target_type, target_label, rule_score, final_score, risk_level,
+                evidence_json, ai_summary, threat_reasons_json, action_steps_json,
+                suggested_action, ai_provider, status, created_at, updated_at)
+               VALUES ('missed-1', 'test', 'email', 'Invoice reminder', 10, 10, 'safe',
+                       '[]', 'No rule hit', '[]', '[]', 'none', 'rule_fallback', 'open', 'now', 'now')"""
+        )
+        conn.commit()
+    monkeypatch.setattr(api_incidents, "suggest_detection_rule", lambda **kwargs: (
+        RuleSuggestion(category="keyword", pattern="gift card payroll", rationale="Repeated payment request",
+                       examples=["gift card payroll"], counterexamples=["normal payroll update"]), "mock"
+    ))
+    client = TestClient(app)
+    response = client.post("/api/incidents/missed-1/feedback", json={"feedback": "missed_threat"})
+    assert response.status_code == 200
+    assert response.json()["rule_suggestion"]["status"] == "pending"
+    queued = client.get("/api/rule-suggestions")
+    assert queued.status_code == 200 and len(queued.json()) == 1
+    reviewed = client.post(
+        f"/api/rule-suggestions/{queued.json()[0]['id']}/review", json={"status": "approved"}
+    )
+    assert reviewed.status_code == 200
+    assert reviewed.json()["status"] == "approved"
 
 
 def test_double_extension_and_marker_detected():

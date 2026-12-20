@@ -18,6 +18,13 @@ class EvidenceItem(BaseModel):
     detail: str
 
 
+class ExplanationVariants(BaseModel):
+    general: str = Field(default="", max_length=400)
+    senior: str = Field(default="", max_length=600)
+    senior_steps: list[str] = Field(default_factory=list, max_length=3)
+    technical: str = Field(default="", max_length=1600)
+
+
 class AIAnalysisResult(BaseModel):
     """Strict bounded schema that any LLM provider MUST conform to."""
 
@@ -29,6 +36,8 @@ class AIAnalysisResult(BaseModel):
     action_steps: list[str] = Field(default_factory=list)
     injection_suspected: bool = False
     confidence: float = Field(default=0.75, ge=0.0, le=1.0)
+    semantic_evidence: list[str] = Field(default_factory=list, max_length=5)
+    explanations: ExplanationVariants = Field(default_factory=ExplanationVariants)
 
 
 class ScanResultEvidence(BaseModel):
@@ -58,6 +67,7 @@ class IncidentResponse(BaseModel):
     ai_summary: str
     ai_impact: str
     threat_reasons: list[str]
+    semantic_evidence: list[str] = Field(default_factory=list)
     action_steps: list[str]
     suggested_action: SuggestedAction
     ai_provider: str
@@ -72,6 +82,7 @@ class IncidentResponse(BaseModel):
     quarantine_item_id: str | None = None
     can_quarantine: bool = False
     quarantine_unavailable: bool = False
+    explanations: ExplanationVariants = Field(default_factory=ExplanationVariants)
 
 
 class AuditLogEntry(BaseModel):
@@ -85,8 +96,28 @@ class AuditLogEntry(BaseModel):
     created_at: str
 
 
+class RuleSuggestion(BaseModel):
+    category: Literal["keyword", "domain_feature"]
+    pattern: str = Field(min_length=2, max_length=100)
+    rationale: str = Field(min_length=3, max_length=500)
+    examples: list[str] = Field(default_factory=list, max_length=5)
+    counterexamples: list[str] = Field(default_factory=list, max_length=5)
+
+
+class RuleSuggestionResponse(RuleSuggestion):
+    id: str
+    incident_id: str
+    status: Literal["pending", "approved", "rejected"] = "pending"
+    created_at: str
+
+
+class RuleSuggestionReviewRequest(BaseModel):
+    status: Literal["approved", "rejected"]
+
+
 class IncidentDetailResponse(IncidentResponse):
     audit_logs: list[AuditLogEntry] = Field(default_factory=list)
+    rule_suggestion: RuleSuggestionResponse | None = None
 
 
 class ScanFilePathRequest(BaseModel):
@@ -110,7 +141,19 @@ class IncidentActionRequest(BaseModel):
 
 
 class IncidentFeedbackRequest(BaseModel):
-    feedback: Literal["true_positive", "false_positive"]
+    feedback: Literal["true_positive", "false_positive", "missed_threat"]
+
+
+class PeriodSummaryResponse(BaseModel):
+    period: Literal["day", "week"]
+    total: int
+    risk_counts: dict[str, int]
+    summary: str
+    provider: str
+
+
+class SummaryNarrative(BaseModel):
+    summary: str = Field(min_length=1, max_length=1600)
 
 
 class AssistantChatRequest(BaseModel):

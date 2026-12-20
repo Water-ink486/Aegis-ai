@@ -72,6 +72,18 @@ const I18N = {
     steps_title: "建議做法",
     fb_true: "確認威脅",
     fb_false: "標記誤判",
+    fb_missed: "漏報：其實是詐騙",
+    fb_appeal: "申訴誤報",
+    rule_review_title: "AI 規則建議（待審，不會自動套用）",
+    rule_approve: "核准建議（待測試）",
+    rule_reject: "拒絕",
+    rule_pending: "待人工審查",
+    rule_added: "AI 建議已加入待審清單；目前不會改變掃描規則。",
+    rule_unavailable: "回饋已記錄；這次沒有產生可供審查的規則建議。",
+    rule_review_notice: "核准只記錄人工審查結果；規則經測試並手動加入前，不會影響掃描。",
+    rule_counterexamples: "反例",
+    weekly_summary: "本週摘要",
+    daily_summary: "今日摘要",
     vault_empty: "隔離區目前是空的。",
     btn_restore: "驗證並還原",
     status_q: "隔離中",
@@ -153,6 +165,18 @@ const I18N = {
     steps_title: "Recommended next steps",
     fb_true: "True Threat",
     fb_false: "False Alarm",
+    fb_missed: "Missed scam",
+    fb_appeal: "Appeal false alarm",
+    rule_review_title: "AI rule suggestions (review only; never auto-applied)",
+    rule_approve: "Approve for testing",
+    rule_reject: "Reject",
+    rule_pending: "Pending review",
+    rule_added: "Suggestion added to the review queue; active scanning rules are unchanged.",
+    rule_unavailable: "Feedback was saved, but no reviewable rule suggestion was generated.",
+    rule_review_notice: "Approval records human review only. Scanning stays unchanged until a rule is tested and added manually.",
+    rule_counterexamples: "Counterexamples",
+    weekly_summary: "Weekly summary",
+    daily_summary: "Daily summary",
     vault_empty: "The quarantine vault is empty.",
     btn_restore: "Verify & Restore",
     status_q: "Quarantined",
@@ -199,6 +223,10 @@ async function api(url, opts = {}) {
 function applyI18n() {
   document.documentElement.lang = state.lang === "zh" ? "zh-Hant" : "en";
   document.querySelectorAll("[data-i18n]").forEach((el) => (el.textContent = t(el.dataset.i18n)));
+  const summaryButton = $("#weeklySummaryBtn");
+  if (summaryButton) summaryButton.textContent = t("weekly_summary");
+  const dailyButton = $("#dailySummaryBtn");
+  if (dailyButton) dailyButton.textContent = t("daily_summary");
   document.querySelectorAll("[data-ph]").forEach((el) => (el.placeholder = t(el.dataset.ph)));
   $("#langToggle").textContent = state.lang === "zh" ? "EN" : "繁中";
 }
@@ -459,6 +487,10 @@ function renderTechDetails(inc) {
       </div>
       <div class="list-sub">${esc(e.detail)}</div>
     </div>`).join("");
+  const semanticHtml = (inc.semantic_evidence || []).length ? `
+    <div class="ev-row"><strong>${state.lang === "zh" ? "AI 語意證據句" : "AI semantic evidence"}</strong>
+      <ul>${inc.semantic_evidence.map((s) => `<li>${esc(s)}</li>`).join("")}</ul>
+    </div>` : "";
   const delta = inc.final_score - inc.rule_score;
   const deltaLabel = delta >= 0 ? `+${delta}` : `${delta}`;
   const isZh = state.lang === "zh";
@@ -482,10 +514,24 @@ function renderTechDetails(inc) {
       <summary><span>${esc(t("tech_details"))}</span><span class="chev">▾</span></summary>
       <div class="stack-xs">
         ${traceHtml}
+        ${semanticHtml}
         ${inc.sha256 ? `<div class="list-sub mono truncate">SHA-256: ${esc(inc.sha256)}</div>` : ""}
         ${evHtml}
       </div>
     </details>`;
+}
+
+function renderAudienceExplanations(inc) {
+  const x = inc.explanations || {};
+  if (!x.general && !x.senior && !x.technical) return "";
+  return `<details class="tech-box">
+    <summary><span>${state.lang === "zh" ? "不同版本的說明" : "Explanations for different readers"}</span><span class="chev">▾</span></summary>
+    <div class="stack-sm mt-sm">
+      ${x.general ? `<p><strong>${state.lang === "zh" ? "一般使用者" : "Everyone"}：</strong>${esc(x.general)}</p>` : ""}
+      ${x.senior ? `<section style="font-size:18px;line-height:1.7"><strong>${state.lang === "zh" ? "長輩版" : "Large text"}：</strong>${esc(x.senior)}${(x.senior_steps || []).length ? `<ol>${x.senior_steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>` : ""}</section>` : ""}
+      ${x.technical ? `<p class="list-sub"><strong>IT：</strong>${esc(x.technical)}</p>` : ""}
+    </div>
+  </details>`;
 }
 
 function renderScanResult(inc, notice = "") {
@@ -518,6 +564,8 @@ function renderScanResult(inc, notice = "") {
           ${inc.status === "quarantined" ? `<button class="btn btn-ghost" id="btnGoVault">${esc(t("btn_view_vault"))}</button>` : ""}
         </div>
       </div>
+
+      ${renderAudienceExplanations(inc)}
 
       <div>
         <div class="label-sm mb-sm">${esc(t("steps_title"))}</div>
@@ -567,6 +615,7 @@ async function loadHistory() {
     api(`/api/incidents${risk ? `?risk_level=${encodeURIComponent(risk)}` : ""}`),
     api("/api/quarantine"),
   ]);
+  loadRuleSuggestions().catch(() => {});
 
   $("#incidentList").innerHTML = !incs.length
     ? `<div class="empty-box">${esc(t("no_events"))}</div>`
@@ -607,6 +656,11 @@ async function loadHistory() {
   });
 }
 
+async function showPeriodSummary(period = "week") {
+  const report = await api(`/api/reports/summary?period=${period}`);
+  showAlert($("#historyMessage"), `${report.summary} (${report.provider})`, true);
+}
+
 async function selectIncidentDetail(id) {
   $("#historyMessage").classList.add("hidden");
   $("#historyError").classList.add("hidden");
@@ -625,8 +679,11 @@ async function selectIncidentDetail(id) {
         <button class="btn btn-ghost" id="histAskBtn">${esc(t("btn_ask_this"))}</button>
         <button class="btn btn-ghost ${inc.user_feedback === "true_positive" ? "active-ok" : ""}" id="fbTrueBtn">👍 ${esc(t("fb_true"))}</button>
         <button class="btn btn-ghost ${inc.user_feedback === "false_positive" ? "active-warn" : ""}" id="fbFalseBtn">👎 ${esc(t("fb_false"))}</button>
+        <button class="btn btn-ghost ${inc.user_feedback === "missed_threat" ? "active-warn" : ""}" id="fbMissedBtn">🚩 ${esc(t("fb_missed"))}</button>
+        <button class="btn btn-ghost" id="fbAppealBtn">${esc(t("fb_appeal"))}</button>
       </div>
       ${inc.quarantine_unavailable ? `<div class="alert alert-error">${esc(t("quarantine_unavailable"))}</div>` : ""}
+      ${renderAudienceExplanations(inc)}
       ${renderTechDetails(inc)}
     </div>
   `;
@@ -651,7 +708,46 @@ async function selectIncidentDetail(id) {
     await api(`/api/incidents/${inc.id}/feedback`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ feedback: "false_positive" }) });
     selectIncidentDetail(inc.id);
   };
+  $("#fbMissedBtn").onclick = async () => {
+    const updated = await api(`/api/incidents/${inc.id}/feedback`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ feedback: "missed_threat" }) });
+    await selectIncidentDetail(inc.id);
+    if (updated.rule_suggestion) showAlert($("#historyMessage"), t("rule_added"), true);
+    else showAlert($("#historyError"), t("rule_unavailable"), false);
+    loadRuleSuggestions().catch(() => {});
+  };
+  $("#fbAppealBtn").onclick = async () => {
+    await openAssistant(inc);
+    await sendAssistant("我想申訴這筆誤報，請先問我幾個確認問題，再整理查證依據；不要自動加入白名單。");
+  };
   loadHistory();
+}
+
+async function loadRuleSuggestions() {
+  const host = $("#ruleReviewList");
+  if (!host) return;
+  const items = await api("/api/rule-suggestions");
+  host.innerHTML = items.length ? `<h3 class="label-sm">${esc(t("rule_review_title"))}</h3><div class="list-sub">${esc(t("rule_review_notice"))}</div>` + items.map((item) => `
+    <div class="ev-row">
+      <div class="row-between wrap gap-sm">
+        <div><strong>${esc(item.category)}: ${esc(item.pattern)}</strong><div class="list-sub">${esc(item.rationale)}</div></div>
+        <span class="badge risk-medium">${esc(t("rule_pending"))}</span>
+      </div>
+      ${(item.examples || []).length ? `<div class="list-sub mt-xs">${esc(item.examples.join(" · "))}</div>` : ""}
+      ${(item.counterexamples || []).length ? `<div class="list-sub mt-xs">${esc(t("rule_counterexamples"))}: ${esc(item.counterexamples.join(" · "))}</div>` : ""}
+      <div class="row gap-xs mt-sm">
+        <button class="btn btn-ghost" data-rule-review="approved" data-rule-id="${esc(item.id)}">${esc(t("rule_approve"))}</button>
+        <button class="btn btn-ghost" data-rule-review="rejected" data-rule-id="${esc(item.id)}">${esc(t("rule_reject"))}</button>
+      </div>
+    </div>`).join("") : "";
+  host.querySelectorAll("[data-rule-review]").forEach((button) => {
+    button.onclick = async () => {
+      await api(`/api/rule-suggestions/${button.dataset.ruleId}/review`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: button.dataset.ruleReview }),
+      });
+      loadRuleSuggestions().catch(() => {});
+    };
+  });
 }
 
 /* ---------- SETTINGS ---------- */
@@ -741,6 +837,10 @@ $("#closeAssistant").onclick = () => $("#assistantDrawer").classList.add("hidden
 $("#assistantForm").onsubmit = (e) => { e.preventDefault(); sendAssistant($("#assistantInput").value); };
 
 $("#openSettingsBtn").onclick = openSettings;
+$("#weeklySummaryBtn").textContent = t("weekly_summary");
+$("#weeklySummaryBtn").onclick = () => showPeriodSummary("week").catch((err) => showAlert($("#historyError"), err.message, false));
+$("#dailySummaryBtn").textContent = t("daily_summary");
+$("#dailySummaryBtn").onclick = () => showPeriodSummary("day").catch((err) => showAlert($("#historyError"), err.message, false));
 $("#closeSettingsBtn").onclick = () => $("#settingsModal").classList.add("hidden");
 $("#saveSettingsBtn").onclick = async () => {
   const domains = $("#settingAllowlist").value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);

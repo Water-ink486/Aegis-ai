@@ -25,8 +25,11 @@ CREATE TABLE IF NOT EXISTS incidents (
     ai_summary       TEXT,
     ai_impact        TEXT,
     threat_reasons_json TEXT NOT NULL DEFAULT '[]',
+    semantic_evidence_json TEXT NOT NULL DEFAULT '[]',
+    metadata_json TEXT NOT NULL DEFAULT '{}',
     action_steps_json   TEXT NOT NULL DEFAULT '[]',
     post_click_steps_json TEXT NOT NULL DEFAULT '[]',
+    explanations_json TEXT NOT NULL DEFAULT '{}',
     suggested_action TEXT NOT NULL,
     ai_provider      TEXT NOT NULL,
     ai_confidence    REAL NOT NULL DEFAULT 0.75,
@@ -59,6 +62,19 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     prev_hash       TEXT NOT NULL DEFAULT '',
     entry_hash      TEXT NOT NULL DEFAULT '',
     created_at      TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS rule_suggestions (
+    id TEXT PRIMARY KEY,
+    incident_id TEXT NOT NULL REFERENCES incidents(id),
+    category TEXT NOT NULL,
+    pattern TEXT NOT NULL,
+    rationale TEXT NOT NULL,
+    examples_json TEXT NOT NULL DEFAULT '[]',
+    counterexamples_json TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TEXT NOT NULL,
+    reviewed_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS chat_messages (
@@ -105,6 +121,9 @@ def init_db() -> None:
         conn.executescript(SCHEMA_SQL)
         # Safe migrations for existing local DB files
         _ensure_column(conn, "incidents", "post_click_steps_json", "TEXT NOT NULL DEFAULT '[]'")
+        _ensure_column(conn, "incidents", "explanations_json", "TEXT NOT NULL DEFAULT '{}'")
+        _ensure_column(conn, "incidents", "semantic_evidence_json", "TEXT NOT NULL DEFAULT '[]'")
+        _ensure_column(conn, "incidents", "metadata_json", "TEXT NOT NULL DEFAULT '{}'")
         _ensure_column(conn, "incidents", "pii_redacted_count", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(conn, "incidents", "feedback_adjustment", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(conn, "audit_logs", "prev_hash", "TEXT NOT NULL DEFAULT ''")

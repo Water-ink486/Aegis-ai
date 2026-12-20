@@ -11,6 +11,7 @@ from app.schemas import (
     EvidenceItem,
     IncidentDetailResponse,
     IncidentResponse,
+    ExplanationVariants,
     ScanResultEvidence,
 )
 from app.services.brain import analyze_evidence, build_post_click_steps
@@ -20,13 +21,16 @@ from app.services.memory import (
     find_similar_incidents,
 )
 from app.services.policy import apply_policy_gate
+from app.services.scanner.text_norm import redact_pii
 
 
 def row_to_incident(row: Any, quarantine_item_id: str | None = None) -> IncidentResponse:
     evidence_raw = json.loads(row["evidence_json"])
     reasons_raw = json.loads(row["threat_reasons_json"] or "[]")
+    semantic_raw = json.loads(row["semantic_evidence_json"] if "semantic_evidence_json" in row.keys() and row["semantic_evidence_json"] else "[]")
     steps_raw = json.loads(row["action_steps_json"] or "[]")
     post_click_raw = json.loads(row["post_click_steps_json"] if "post_click_steps_json" in row.keys() and row["post_click_steps_json"] else "[]")
+    explanations_raw = json.loads(row["explanations_json"] if "explanations_json" in row.keys() and row["explanations_json"] else "{}")
     pii_cnt = int(row["pii_redacted_count"]) if "pii_redacted_count" in row.keys() and row["pii_redacted_count"] is not None else 0
     fb_adj = int(row["feedback_adjustment"]) if "feedback_adjustment" in row.keys() and row["feedback_adjustment"] is not None else 0
     file_action_eligible = (
@@ -50,6 +54,7 @@ def row_to_incident(row: Any, quarantine_item_id: str | None = None) -> Incident
         ai_summary=row["ai_summary"] or "",
         ai_impact=row["ai_impact"] or "",
         threat_reasons=reasons_raw,
+        semantic_evidence=semantic_raw,
         action_steps=steps_raw,
         post_click_steps=post_click_raw,
         suggested_action=row["suggested_action"],
@@ -64,6 +69,7 @@ def row_to_incident(row: Any, quarantine_item_id: str | None = None) -> Incident
         quarantine_item_id=quarantine_item_id,
         can_quarantine=can_quarantine,
         quarantine_unavailable=bool(file_action_eligible and not can_quarantine),
+        explanations=ExplanationVariants(**explanations_raw) if explanations_raw else ExplanationVariants(),
     )
 
 
@@ -87,6 +93,8 @@ def run_incident_pipeline(scan: ScanResultEvidence, *, source: str) -> IncidentR
 
     incident_id = str(uuid.uuid4())
     now = utc_now_iso()
+    stored_metadata = dict(scan.metadata)
+    stored_metadata["redacted_excerpt"] = redact_pii(scan.excerpt[:600])[0]
 
     with get_conn() as conn:
         conn.execute(
@@ -94,11 +102,11 @@ def run_incident_pipeline(scan: ScanResultEvidence, *, source: str) -> IncidentR
             INSERT INTO incidents (
                 id, source, target_type, target_label, target_path, sha256,
                 rule_score, final_score, risk_level, prompt_injection,
-                evidence_json, ai_summary, ai_impact, threat_reasons_json,
-                action_steps_json, post_click_steps_json, suggested_action, ai_provider,
+                evidence_json, ai_summary, ai_impact, threat_reasons_json, semantic_evidence_json, metadata_json,
+                action_steps_json, post_click_steps_json, explanations_json, suggested_action, ai_provider,
                 ai_confidence, pii_redacted_count, feedback_adjustment,
                 status, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)
             """,
             (
                 incident_id,
@@ -114,9 +122,12 @@ def run_incident_pipeline(scan: ScanResultEvidence, *, source: str) -> IncidentR
                 json.dumps([e.model_dump() for e in scan.evidence], ensure_ascii=False),
                 analysis.plain_summary,
                 analysis.potential_impact,
-                json.dumps(analysis.threat_reasons, ensure_ascii=False),
+                json.dumps(list(dict.fromkeys(analysis.threat_reasons + analysis.semantic_evidence)), ensure_ascii=False),
+                json.dumps(analysis.semantic_evidence, ensure_ascii=False),
+                json.dumps(stored_metadata, ensure_ascii=False),
                 json.dumps(analysis.action_steps, ensure_ascii=False),
                 json.dumps(post_click, ensure_ascii=False),
+                json.dumps(analysis.explanations.model_dump(), ensure_ascii=False),
                 suggested_action,
                 provider,
                 analysis.confidence,

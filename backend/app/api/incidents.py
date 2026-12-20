@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import json
+import uuid
+from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi.responses import JSONResponse, PlainTextResponse
 
@@ -13,8 +16,11 @@ from app.schemas import (
     IncidentDetailResponse,
     IncidentFeedbackRequest,
     IncidentResponse,
+    RuleSuggestionResponse,
+    RuleSuggestionReviewRequest,
+    PeriodSummaryResponse,
 )
-from app.services.brain import answer_security_question
+from app.services.brain import answer_security_question, suggest_detection_rule, summarize_incident_period
 from app.services.incident_service import get_incident_by_id, list_incidents
 from app.services.memory import find_similar_incidents
 from app.services.quarantine import quarantine_file
@@ -128,6 +134,31 @@ def export_security_report(format: str = Query(default="json", pattern="^(json|m
     )
 
 
+@router.get("/reports/summary", response_model=PeriodSummaryResponse)
+def summarize_report(period: str = Query(default="week", pattern="^(day|week)$")) -> PeriodSummaryResponse:
+    now = datetime.now(timezone.utc)
+    start = now - timedelta(days=1 if period == "day" else 7)
+    all_items = list_incidents(limit=200)
+    items = []
+    for item in all_items:
+        try:
+            created = datetime.fromisoformat(item.created_at.replace("Z", "+00:00"))
+            if created.tzinfo is None:
+                created = created.replace(tzinfo=timezone.utc)
+            if created >= start:
+                items.append(item)
+        except ValueError:
+            continue
+    counts = {level: sum(1 for item in items if item.risk_level == level) for level in ("safe", "low", "medium", "high", "critical")}
+    events = [
+        {"type": item.target_type, "label": item.target_label, "score": item.final_score,
+         "risk": item.risk_level, "reasons": item.threat_reasons[:4]}
+        for item in items
+    ]
+    summary, provider = summarize_incident_period("最近一天" if period == "day" else "最近一週", counts, events)
+    return PeriodSummaryResponse(period=period, total=len(items), risk_counts=counts, summary=summary, provider=provider)
+
+
 @router.post("/incidents/{incident_id}/action", response_model=IncidentDetailResponse)
 def execute_incident_action(incident_id: str, payload: IncidentActionRequest) -> IncidentDetailResponse:
     detail = get_incident_by_id(incident_id)
@@ -171,6 +202,45 @@ def execute_incident_action(incident_id: str, payload: IncidentActionRequest) ->
     return updated
 
 
+@router.get("/rule-suggestions", response_model=list[RuleSuggestionResponse])
+def list_rule_suggestions(status: str = Query(default="pending", pattern="^(pending|approved|rejected|all)$")):
+    with get_conn() as conn:
+        if status == "all":
+            rows = conn.execute("SELECT * FROM rule_suggestions ORDER BY created_at DESC LIMIT 100").fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM rule_suggestions WHERE status = ? ORDER BY created_at DESC LIMIT 100", (status,)
+            ).fetchall()
+    return [
+        RuleSuggestionResponse(
+            id=row["id"], incident_id=row["incident_id"], category=row["category"],
+            pattern=row["pattern"], rationale=row["rationale"],
+            examples=json.loads(row["examples_json"] or "[]"),
+            counterexamples=json.loads(row["counterexamples_json"] or "[]"),
+            status=row["status"], created_at=row["created_at"],
+        ) for row in rows
+    ]
+
+
+@router.post("/rule-suggestions/{suggestion_id}/review", response_model=RuleSuggestionResponse)
+def review_rule_suggestion(suggestion_id: str, payload: RuleSuggestionReviewRequest) -> RuleSuggestionResponse:
+    now = utc_now_iso()
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM rule_suggestions WHERE id = ?", (suggestion_id,)).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="找不到規則建議")
+        if row["status"] != "pending":
+            raise HTTPException(status_code=409, detail="這條建議已經審核")
+        conn.execute("UPDATE rule_suggestions SET status = ?, reviewed_at = ? WHERE id = ?", (payload.status, now, suggestion_id))
+        log_audit(conn, actor="user", action="rule_suggestion_review", incident_id=row["incident_id"], detail={"status": payload.status})
+        conn.commit()
+    return RuleSuggestionResponse(
+        id=row["id"], incident_id=row["incident_id"], category=row["category"], pattern=row["pattern"],
+        rationale=row["rationale"], examples=json.loads(row["examples_json"] or "[]"),
+        counterexamples=json.loads(row["counterexamples_json"] or "[]"), status=payload.status, created_at=row["created_at"],
+    )
+
+
 @router.post("/incidents/{incident_id}/feedback", response_model=IncidentDetailResponse)
 def submit_incident_feedback(incident_id: str, payload: IncidentFeedbackRequest) -> IncidentDetailResponse:
     detail = get_incident_by_id(incident_id)
@@ -194,6 +264,60 @@ def submit_incident_feedback(incident_id: str, payload: IncidentFeedbackRequest)
 
     updated = get_incident_by_id(incident_id)
     assert updated is not None
+    if payload.feedback == "missed_threat":
+        with get_conn() as conn:
+            metadata_row = conn.execute(
+                "SELECT metadata_json FROM incidents WHERE id = ?", (incident_id,)
+            ).fetchone()
+            existing_suggestion = conn.execute(
+                "SELECT * FROM rule_suggestions WHERE incident_id = ? AND status = 'pending' ORDER BY created_at DESC LIMIT 1",
+                (incident_id,),
+            ).fetchone()
+        try:
+            feedback_metadata = json.loads(metadata_row["metadata_json"] or "{}") if metadata_row else {}
+        except json.JSONDecodeError:
+            feedback_metadata = {}
+        suggestion = None
+        provider = ""
+        if existing_suggestion:
+            updated.rule_suggestion = RuleSuggestionResponse(
+                id=existing_suggestion["id"], incident_id=incident_id,
+                category=existing_suggestion["category"], pattern=existing_suggestion["pattern"],
+                rationale=existing_suggestion["rationale"],
+                examples=json.loads(existing_suggestion["examples_json"] or "[]"),
+                counterexamples=json.loads(existing_suggestion["counterexamples_json"] or "[]"),
+                status=existing_suggestion["status"], created_at=existing_suggestion["created_at"],
+            )
+        else:
+            suggestion, provider = suggest_detection_rule(
+                target_type=detail.target_type,
+                target_label=detail.target_label,
+                evidence=[item.model_dump() for item in detail.evidence],
+                existing_summary=detail.ai_summary,
+                excerpt=str(feedback_metadata.get("redacted_excerpt") or ""),
+            )
+        if suggestion is not None:
+            suggestion_id = str(uuid.uuid4())
+            with get_conn() as conn:
+                conn.execute(
+                    """INSERT INTO rule_suggestions
+                       (id, incident_id, category, pattern, rationale, examples_json,
+                        counterexamples_json, status, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)""",
+                    (
+                        suggestion_id, incident_id, suggestion.category, suggestion.pattern,
+                        suggestion.rationale, json.dumps(suggestion.examples, ensure_ascii=False),
+                        json.dumps(suggestion.counterexamples, ensure_ascii=False), now,
+                    ),
+                )
+                log_audit(
+                    conn, actor="ai", action="rule_suggestion", incident_id=incident_id,
+                    detail={"provider": provider, "status": "pending"},
+                )
+                conn.commit()
+            updated.rule_suggestion = RuleSuggestionResponse(
+                id=suggestion_id, incident_id=incident_id, **suggestion.model_dump(), created_at=now
+            )
     return updated
 
 
@@ -231,7 +355,30 @@ def chat_with_assistant(payload: AssistantChatRequest) -> AssistantChatResponse:
             "action_steps": detail.action_steps,
             "status": detail.status,
             "evidence": [e.model_dump() for e in detail.evidence],
+            "post_click_steps": detail.post_click_steps,
         }
+        with get_conn() as conn:
+            metadata_row = conn.execute("SELECT metadata_json FROM incidents WHERE id = ?", (payload.incident_id,)).fetchone()
+        try:
+            current_metadata = json.loads(metadata_row["metadata_json"] or "{}") if metadata_row else {}
+        except json.JSONDecodeError:
+            current_metadata = {}
+        sender_key = str(current_metadata.get("sender") or "").strip().lower()
+        if sender_key:
+            with get_conn() as conn:
+                historical = conn.execute(
+                    "SELECT target_label, final_score, risk_level, metadata_json FROM incidents WHERE target_type = 'email' AND id != ? ORDER BY created_at DESC LIMIT 100",
+                    (payload.incident_id,),
+                ).fetchall()
+            related = []
+            for row in historical:
+                try:
+                    old_metadata = json.loads(row["metadata_json"] or "{}")
+                except json.JSONDecodeError:
+                    continue
+                if str(old_metadata.get("sender") or "").strip().lower() == sender_key:
+                    related.append(f"{row['target_label']}（{row['risk_level']}，{row['final_score']}/100）")
+            incident_ctx["related_events"] = related
 
     elif payload.page_context:
         ctx = payload.page_context
@@ -251,7 +398,18 @@ def chat_with_assistant(payload: AssistantChatRequest) -> AssistantChatResponse:
             ),
             "status": "open",
         }
-    reply, provider = answer_security_question(payload.message, incident_ctx)
+    with get_conn() as conn:
+        if payload.incident_id:
+            history_rows = conn.execute(
+                "SELECT role, content FROM chat_messages WHERE incident_id = ? ORDER BY id DESC LIMIT 8",
+                (payload.incident_id,),
+            ).fetchall()
+        else:
+            history_rows = conn.execute(
+                "SELECT role, content FROM chat_messages WHERE incident_id IS NULL ORDER BY id DESC LIMIT 8"
+            ).fetchall()
+    history = [{"role": row["role"], "content": row["content"]} for row in reversed(history_rows)]
+    reply, provider = answer_security_question(payload.message, incident_ctx, history)
     now = utc_now_iso()
     with get_conn() as conn:
         conn.execute(
