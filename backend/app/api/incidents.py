@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi.responses import JSONResponse, PlainTextResponse
 
 from app import config as app_config
@@ -23,8 +23,14 @@ router = APIRouter(prefix="/api", tags=["incidents"])
 
 
 @router.post("/demo/reset")
-def reset_demo_data() -> dict:
+def reset_demo_data(x_admin_token: str | None = Header(default=None)) -> dict:
     """Clear incidents, chat, audit logs, and sandboxed vault/upload files for a clean demo recording."""
+    if app_config.settings.IS_PUBLIC_DEMO:
+        if not app_config.settings.ADMIN_TOKEN or x_admin_token != app_config.settings.ADMIN_TOKEN:
+            raise HTTPException(
+                status_code=403,
+                detail="公開展示模式已停用遠端重置資料功能（僅本機模式或帶管理金鑰可用）。",
+            )
     with get_conn() as conn:
         conn.execute("DELETE FROM quarantine_items")
         conn.execute("DELETE FROM audit_logs")

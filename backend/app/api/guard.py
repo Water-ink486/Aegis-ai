@@ -94,8 +94,8 @@ def check_opened_url(payload: GuardUrlRequest) -> dict:
         now = time.monotonic()
         should_record = False
         with _state_lock:
-            last = _recent_alerts.get(raw_url, 0.0)
-            if now - last > 300.0:  # 5-minute dedupe window
+            last = _recent_alerts.get(raw_url)
+            if last is None or (now - last) > 300.0:  # 5-minute dedupe window
                 _recent_alerts[raw_url] = now
                 should_record = True
         if should_record:

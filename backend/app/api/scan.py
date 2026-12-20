@@ -40,6 +40,13 @@ async def scan_uploaded_file(file: UploadFile = File(...)) -> IncidentResponse:
 @router.post("/file-path", response_model=IncidentResponse)
 def scan_local_file(payload: ScanFilePathRequest) -> IncidentResponse:
     path = Path(payload.path).expanduser().resolve()
+    if settings.IS_PUBLIC_DEMO:
+        samples_root = SAMPLES_DIR.resolve()
+        if samples_root not in path.parents:
+            raise HTTPException(
+                status_code=403,
+                detail="公開展示模式僅允許掃描內建 samples/ 測試樣本或使用檔案上傳。",
+            )
     if not path.exists() or not path.is_file():
         raise HTTPException(status_code=404, detail=f"找不到檔案：{path}")
     if path.stat().st_size > settings.MAX_UPLOAD_BYTES:

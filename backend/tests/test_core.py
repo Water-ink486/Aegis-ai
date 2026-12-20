@@ -245,3 +245,45 @@ def test_assistant_accepts_webpage_context(monkeypatch, tmp_path):
     )
     assert chat.status_code == 200
     assert "bit.ly" in chat.json()["reply"] or "45" in chat.json()["reply"]
+
+
+def test_guard_alerts_even_when_system_uptime_under_300s(monkeypatch, tmp_path):
+    import app.api.guard as api_guard
+    test_db = tmp_path / "uptime_test.db"
+    monkeypatch.setattr(app_config, "DB_PATH", test_db)
+    monkeypatch.setattr(app_db, "DB_PATH", test_db)
+    monkeypatch.setattr(api_guard.time, "monotonic", lambda: 34.0)
+    api_guard._recent_alerts.clear()
+    app_db.init_db()
+    client = TestClient(app)
+
+    res = client.post("/api/guard/url", json={"url": "http://xn--freshboot-login.zip/verify"})
+    assert res.status_code == 200
+    assert res.json()["blocked"] is True
+    assert res.json()["incident_id"] is not None
+
+
+def test_public_demo_mode_hardens_sensitive_endpoints(monkeypatch, tmp_path):
+    test_db = tmp_path / "public_demo.db"
+    monkeypatch.setattr(app_config, "DB_PATH", test_db)
+    monkeypatch.setattr(app_db, "DB_PATH", test_db)
+    monkeypatch.setattr(app_config.settings, "IS_PUBLIC_DEMO", True)
+    monkeypatch.setattr(app_config.settings, "ADMIN_TOKEN", "secret-demo-token")
+    app_db.init_db()
+    client = TestClient(app)
+
+    # /api/demo/reset blocked without admin token
+    assert client.post("/api/demo/reset").status_code == 403
+    assert client.post("/api/demo/reset", headers={"X-Admin-Token": "secret-demo-token"}).status_code == 200
+
+    # /api/scan/file-path blocks arbitrary paths outside samples/
+    arbitrary = tmp_path / "secret.txt"
+    arbitrary.write_text("top secret", encoding="utf-8")
+    assert client.post("/api/scan/file-path", json={"path": str(arbitrary)}).status_code == 403
+
+    # Built-in samples/ remain usable for judges
+    sample_file = app_config.SAMPLES_DIR / "clean_notes.txt"
+    assert client.post("/api/scan/file-path", json={"path": str(sample_file)}).status_code == 200
+
+    # PUT /api/settings blocks changing watch_dir without admin token
+    assert client.put("/api/settings", json={"watch_dir": str(tmp_path)}).status_code == 403

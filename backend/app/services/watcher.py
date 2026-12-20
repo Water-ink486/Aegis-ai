@@ -57,8 +57,8 @@ class _DownloadEventHandler(FileSystemEventHandler):
         now = time.monotonic()
         key = str(path.resolve())
         with self._lock:
-            last = self._recent.get(key, 0.0)
-            if now - last < 4.0:
+            last = self._recent.get(key)
+            if last is not None and (now - last) < 4.0:
                 return False
             self._recent[key] = now
         return True

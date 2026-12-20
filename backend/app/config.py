@@ -52,6 +52,13 @@ class Settings:
     MAX_UPLOAD_BYTES: int = 25 * 1024 * 1024  # 25 MB MVP safety limit
     WATCH_DIR: str = get_default_watch_dir()
 
+    # Public cloud demo hardening (automatically enabled on Render or via AEGIS_PUBLIC_DEMO=true)
+    IS_PUBLIC_DEMO: bool = (
+        os.getenv("AEGIS_PUBLIC_DEMO", "").strip().lower() in ("1", "true", "yes")
+        or os.getenv("RENDER", "").strip().lower() == "true"
+    )
+    ADMIN_TOKEN: str = os.getenv("AEGIS_ADMIN_TOKEN", "").strip()
+
     @property
     def active_provider(self) -> str:
         if self.AI_PROVIDER == "rule_fallback":
