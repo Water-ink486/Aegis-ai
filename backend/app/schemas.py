@@ -1,0 +1,170 @@
+from __future__ import annotations
+
+from typing import Any, Literal
+from pydantic import BaseModel, Field
+
+RiskLevel = Literal["safe", "low", "medium", "high", "critical"]
+SuggestedAction = Literal["none", "monitor", "block_warning", "quarantine"]
+IncidentStatus = Literal["open", "quarantined", "restored", "dismissed", "resolved"]
+TargetType = Literal["file", "url", "email"]
+
+
+class EvidenceItem(BaseModel):
+    rule_id: str
+    category: str
+    severity: Literal["info", "low", "medium", "high", "critical"]
+    weight: int = Field(ge=0, le=100)
+    title: str
+    detail: str
+
+
+class AIAnalysisResult(BaseModel):
+    """Strict bounded schema that any LLM provider MUST conform to."""
+
+    risk_adjustment: int = Field(default=0, ge=-10, le=30)
+    plain_summary: str
+    threat_reasons: list[str] = Field(default_factory=list)
+    potential_impact: str
+    recommended_action: SuggestedAction = "monitor"
+    action_steps: list[str] = Field(default_factory=list)
+    injection_suspected: bool = False
+    confidence: float = Field(default=0.75, ge=0.0, le=1.0)
+
+
+class ScanResultEvidence(BaseModel):
+    target_type: TargetType
+    target_label: str
+    target_path: str | None = None
+    sha256: str | None = None
+    rule_score: int = Field(ge=0, le=100)
+    prompt_injection: bool = False
+    evidence: list[EvidenceItem] = Field(default_factory=list)
+    excerpt: str = ""
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class IncidentResponse(BaseModel):
+    id: str
+    source: str
+    target_type: TargetType
+    target_label: str
+    target_path: str | None
+    sha256: str | None
+    rule_score: int
+    final_score: int
+    risk_level: RiskLevel
+    prompt_injection: bool
+    evidence: list[EvidenceItem]
+    ai_summary: str
+    ai_impact: str
+    threat_reasons: list[str]
+    action_steps: list[str]
+    suggested_action: SuggestedAction
+    ai_provider: str
+    ai_confidence: float
+    status: IncidentStatus
+    user_feedback: str | None
+    created_at: str
+    updated_at: str
+    quarantine_item_id: str | None = None
+    can_quarantine: bool = False
+
+
+class AuditLogEntry(BaseModel):
+    id: int
+    incident_id: str | None
+    actor: str
+    action: str
+    detail: dict[str, Any]
+    created_at: str
+
+
+class IncidentDetailResponse(IncidentResponse):
+    audit_logs: list[AuditLogEntry] = Field(default_factory=list)
+
+
+class ScanFilePathRequest(BaseModel):
+    path: str
+
+
+class ScanUrlRequest(BaseModel):
+    url: str
+
+
+class ScanEmailRequest(BaseModel):
+    subject: str = ""
+    sender: str = ""
+    body: str
+
+
+class IncidentActionRequest(BaseModel):
+    action: Literal["quarantine", "dismiss", "mark_resolved"]
+    confirmed: bool = False
+    note: str = ""
+
+
+class IncidentFeedbackRequest(BaseModel):
+    feedback: Literal["true_positive", "false_positive"]
+
+
+class AssistantChatRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=2000)
+    incident_id: str | None = None
+    page_context: dict[str, Any] | None = None
+
+
+class AssistantChatResponse(BaseModel):
+    reply: str
+    provider: str
+    incident_id: str | None = None
+    created_at: str
+
+
+class ChatMessageItem(BaseModel):
+    id: int
+    incident_id: str | None
+    role: Literal["user", "assistant"]
+    content: str
+    created_at: str
+
+
+class QuarantineItemResponse(BaseModel):
+    id: str
+    incident_id: str
+    target_label: str
+    original_path: str
+    vault_path: str
+    sha256: str
+    file_size: int
+    status: Literal["quarantined", "restored"]
+    quarantined_at: str
+    restored_at: str | None = None
+
+
+class PostureCheckItem(BaseModel):
+    id: str
+    label: str
+    status: Literal["ok", "warning", "critical", "unavailable"]
+    detail: str
+    score_impact: int = 0
+
+
+class DashboardResponse(BaseModel):
+    health_score: int
+    risk_counts: dict[str, int]
+    total_incidents: int
+    open_high_risk: int
+    quarantine_count: int
+    injection_blocked_count: int
+    ai_provider: str
+    monitor_running: bool
+    watch_dir: str
+    posture_checks: list[PostureCheckItem]
+    recent_incidents: list[IncidentResponse]
+    last_checked_at: str | None
+
+
+class SettingsUpdateRequest(BaseModel):
+    watch_dir: str | None = None
+    allowlisted_domains: list[str] | None = None
+    auto_scan_downloads: bool | None = None

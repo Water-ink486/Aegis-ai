@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "AEGIS AI — Live Web Guard",
+  "version": "0.2.0",
+  "description": "Real-time phishing protection & floating AI Security Assistant on every webpage.",
+  "permissions": ["tabs", "storage", "notifications"],
+  "host_permissions": ["http://127.0.0.1:8000/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "exclude_matches": ["http://127.0.0.1:8000/*", "http://localhost:8000/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_title": "AEGIS AI Web Guard",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "48": "icon48.png",
+      "128": "icon128.png"
+    }
+  },
+  "icons": {
+    "48": "icon48.png",
+    "128": "icon128.png"
+  }
+}

@@ -1,0 +1,81 @@
+from __future__ import annotations
+
+import asyncio
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from app.api import dashboard, guard, incidents, monitor, quarantine, scan, settings as settings_api
+from app.config import settings
+from app.db import get_setting, init_db
+from app.services.watcher import watcher_manager
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    init_db()
+    watcher_manager.attach_loop(asyncio.get_running_loop())
+    saved_watch_dir = get_setting("watch_dir")
+    if saved_watch_dir:
+        try:
+            watcher_manager.set_watch_dir(saved_watch_dir)
+        except Exception:
+            pass
+    # Auto-start Download Guard by default so downloaded files are automatically scanned
+    auto_watch = get_setting("auto_scan_downloads", True)
+    if auto_watch:
+        try:
+            watcher_manager.start()
+        except Exception:
+            pass
+    yield
+    watcher_manager.stop()
+
+
+app = FastAPI(
+    title="AEGIS AI — Autonomous AI Security System",
+    description="Dual-layer Evidence Engine + bounded AI Brain + Prompt Injection defense + reversible Quarantine.",
+    version="0.1.0",
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.CORS_ORIGINS,
+    allow_origin_regex=r"^(chrome|moz|edge)-extension://.*$",
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.include_router(dashboard.router)
+app.include_router(guard.router)
+app.include_router(scan.router)
+app.include_router(incidents.router)
+app.include_router(quarantine.router)
+app.include_router(monitor.router)
+app.include_router(settings_api.router)
+
+
+@app.get("/api/health")
+def health_check() -> dict:
+    return {
+        "status": "ok",
+        "service": "AEGIS AI",
+        "ai_provider": settings.active_provider,
+        "monitor_running": watcher_manager.is_running,
+    }
+
+
+if STATIC_DIR.exists():
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+    @app.get("/", include_in_schema=False)
+    def serve_console():
+        return FileResponse(str(STATIC_DIR / "index.html"))

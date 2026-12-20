@@ -1,0 +1,71 @@
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from dotenv import load_dotenv
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+PROJECT_ROOT = BASE_DIR.parent
+
+load_dotenv(BASE_DIR / ".env")
+
+DATA_DIR = BASE_DIR / "data"
+DB_PATH = DATA_DIR / "aegis.db"
+QUARANTINE_DIR = DATA_DIR / "quarantine"
+UPLOADS_DIR = DATA_DIR / "uploads"
+SAMPLES_DIR = BASE_DIR / "samples"
+
+for _directory in (DATA_DIR, QUARANTINE_DIR, UPLOADS_DIR, SAMPLES_DIR):
+    _directory.mkdir(parents=True, exist_ok=True)
+
+
+def get_default_watch_dir() -> str:
+    configured = os.getenv("AEGIS_WATCH_DIR", "").strip()
+    if configured:
+        return configured
+    downloads = Path.home() / "Downloads"
+    if downloads.exists():
+        return str(downloads)
+    return str(SAMPLES_DIR)
+
+
+class Settings:
+    AI_PROVIDER: str = os.getenv("AI_PROVIDER", "auto").strip().lower()
+
+    ADAPTION_API_KEY: str = os.getenv("ADAPTION_API_KEY", "").strip()
+    ADAPTION_BASE_URL: str = os.getenv("ADAPTION_BASE_URL", "").strip()
+    ADAPTION_MODEL: str = os.getenv("ADAPTION_MODEL", "").strip()
+
+    AI_API_KEY: str = os.getenv("AI_API_KEY", "").strip()
+    AI_BASE_URL: str = os.getenv("AI_BASE_URL", "").strip()
+    AI_MODEL: str = os.getenv("AI_MODEL", "").strip()
+
+    CORS_ORIGINS: list[str] = [
+        origin.strip()
+        for origin in os.getenv(
+            "AEGIS_CORS_ORIGINS",
+            "http://localhost:5173,http://127.0.0.1:5173",
+        ).split(",")
+        if origin.strip()
+    ]
+
+    MAX_UPLOAD_BYTES: int = 25 * 1024 * 1024  # 25 MB MVP safety limit
+    WATCH_DIR: str = get_default_watch_dir()
+
+    @property
+    def active_provider(self) -> str:
+        if self.AI_PROVIDER == "rule_fallback":
+            return "rule_fallback"
+        if self.AI_PROVIDER == "adaption" and self.ADAPTION_API_KEY and self.ADAPTION_BASE_URL:
+            return "adaption"
+        if self.AI_PROVIDER == "openai_compat" and self.AI_API_KEY and self.AI_BASE_URL:
+            return "openai_compat"
+        if self.AI_PROVIDER == "auto":
+            if self.ADAPTION_API_KEY and self.ADAPTION_BASE_URL:
+                return "adaption"
+            if self.AI_API_KEY and self.AI_BASE_URL:
+                return "openai_compat"
+        return "rule_fallback"
+
+
+settings = Settings()

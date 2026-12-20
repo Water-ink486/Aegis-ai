@@ -1,0 +1,10 @@
+Meeting Notes — Weekly Product Sync
+Date: 2026-12-20
+Attendees: Solo Founder
+
+Agenda:
+1. Review AEGIS AI MVP architecture and dual-layer Evidence Engine.
+2. Verify read-only Windows posture checks.
+3. Prepare 3-minute ForgeHacks demo recording.
+
+No external links, no scripts, completely normal text document.

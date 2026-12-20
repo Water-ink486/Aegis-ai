@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AEGIS AI — High-Risk Site Blocked</title>
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+        padding: 24px; font-family: "Inter", "Microsoft JhengHei", system-ui, sans-serif;
+        color: #f1f5f9;
+        background: radial-gradient(circle at 50% 10%, rgba(244, 63, 94, 0.2), transparent 45%), #070b14;
+      }
+      .card {
+        width: 100%; max-width: 560px; padding: 32px; border-radius: 20px;
+        background: rgba(13, 20, 34, 0.92); border: 1px solid rgba(244, 63, 94, 0.45);
+        box-shadow: 0 24px 70px rgba(0, 0, 0, 0.6);
+      }
+      .badge {
+        display: inline-flex; padding: 4px 12px; border-radius: 999px; font-size: 11px; font-weight: 800;
+        background: rgba(244, 63, 94, 0.18); border: 1px solid rgba(244, 63, 94, 0.45); color: #fda4af;
+      }
+      h1 { margin: 14px 0 8px; font-size: 24px; }
+      .url {
+        margin: 14px 0; padding: 12px; border-radius: 12px; font-family: Consolas, monospace;
+        font-size: 12px; word-break: break-all; color: #fecdd3;
+        background: rgba(2, 6, 23, 0.8); border: 1px solid rgba(148, 163, 184, 0.16);
+      }
+      ul { margin: 10px 0 22px; padding-left: 18px; color: #cbd5e1; font-size: 13px; line-height: 1.7; }
+      .actions { display: flex; flex-wrap: wrap; gap: 10px; }
+      button {
+        padding: 10px 16px; border-radius: 10px; font-size: 13px; font-weight: 700; cursor: pointer;
+        border: 1px solid transparent;
+      }
+      .btn-safe { background: #06b6d4; color: #06101b; }
+      .btn-safe:hover { background: #22d3ee; }
+      .btn-ghost { background: rgba(15, 23, 42, 0.8); border-color: rgba(148, 163, 184, 0.28); color: #cbd5e1; }
+      .btn-ghost:hover { border-color: #94a3b8; color: #fff; }
+      .note { margin-top: 16px; font-size: 11px; color: #64748b; }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <span class="badge" id="riskBadge">HIGH RISK</span>
+      <h1>AEGIS AI 已暫時攔截此網頁</h1>
+      <p id="summary" style="color:#94a3b8;font-size:13.5px;margin:0"></p>
+      <div class="url" id="targetUrl"></div>
+      <ul id="reasonList"></ul>
+      <div class="actions">
+        <button class="btn-safe" id="goBackBtn">← 返回安全頁面</button>
+        <button class="btn-ghost" id="trustBtn">信任此網域並繼續</button>
+        <button class="btn-ghost" id="proceedOnceBtn">僅這次繼續</button>
+      </div>
+      <p class="note">所有檢查均於你的本機 AEGIS AI (127.0.0.1:8000) 執行，不會將瀏覽紀錄上傳至雲端。</p>
+    </div>
+    <script src="warning.js"></script>
+  </body>
+</html>

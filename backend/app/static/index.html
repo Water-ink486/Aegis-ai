@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AEGIS AI</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <div class="brand-logo" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+              <path d="m9 12 2 2 4-4"/>
+            </svg>
+          </div>
+          <div>
+            <div class="brand-name">AEGIS AI</div>
+            <div class="brand-sub" data-i18n="tagline">Your Computer. Your Guardian.</div>
+          </div>
+        </div>
+
+        <nav class="top-nav">
+          <button class="nav-tab active" data-page="dashboard" data-i18n="nav_home">首頁總覽</button>
+          <button class="nav-tab" data-page="scan" data-i18n="nav_scan">智慧掃描</button>
+          <button class="nav-tab" data-page="history" data-i18n="nav_history">紀錄與隔離區</button>
+        </nav>
+
+        <div class="top-actions">
+          <button class="icon-btn" id="themeToggle" title="Light / Dark mode" aria-label="Toggle theme">☀</button>
+          <button class="pill-btn" id="langToggle" title="Switch language">EN / 繁中</button>
+          <button class="pill-btn pill-accent" id="openGlobalAssistant">
+            <svg class="ico ico-spark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 4.8L19 9.7l-4.2 3.1 1.4 5.2L12 15.2 7.8 18l1.4-5.2L5 9.7l5.1-1.9L12 3z"/></svg>
+            <span data-i18n="btn_ai">AI 助理</span>
+          </button>
+          <button class="icon-btn" id="openSettingsBtn" title="Settings" aria-label="Settings">
+            <svg class="ico ico-gear" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="main-wrap">
+      <div id="liveToast" class="toast hidden"></div>
+
+      <!-- PAGE 1: OVERVIEW -->
+      <section id="page-dashboard" class="page active">
+        <div id="dashboardContent" class="stack-lg"></div>
+      </section>
+
+      <!-- PAGE 2: SCAN -->
+      <section id="page-scan" class="page">
+        <div class="page-head">
+          <h1 data-i18n="scan_title">智慧掃描</h1>
+          <p data-i18n="scan_sub">貼上連結、訊息，或上傳檔案，AI 會用白話告訴你安不安全。</p>
+        </div>
+
+        <div class="grid-scan">
+          <div class="card stack-md">
+            <div class="seg" id="scanTabs">
+              <button class="seg-btn active" data-tab="file">
+                <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                <span data-i18n="tab_file">檔案</span>
+              </button>
+              <button class="seg-btn" data-tab="url">
+                <svg class="ico ico-spin-slow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+                <span data-i18n="tab_url">網址</span>
+              </button>
+              <button class="seg-btn" data-tab="email">
+                <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
+                <span data-i18n="tab_msg">郵件 / 訊息</span>
+              </button>
+            </div>
+
+            <!-- File pane -->
+            <div class="scan-pane active" id="scan-pane-file">
+              <label class="dropzone" for="fileUploadInput">
+                <div class="drop-icon-wrap">
+                  <svg class="ico-lg ico-float" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                </div>
+                <strong data-i18n="drop_title">點這裡上傳檔案</strong>
+                <small data-i18n="drop_sub">上限 25MB，可安心測試隔離與還原</small>
+                <input type="file" id="fileUploadInput" hidden />
+              </label>
+              <div class="label-sm mt-md" data-i18n="demo_samples">快速 Demo 測試樣本</div>
+              <div id="sampleList" class="stack-xs mt-xs"></div>
+            </div>
+
+            <!-- URL pane -->
+            <div class="scan-pane" id="scan-pane-url">
+              <input id="urlInput" class="input mono" placeholder="https://..." />
+              <div class="row gap-xs wrap mt-sm">
+                <button class="chip chip-amber" id="presetPhishUrl" data-i18n="preset_phish_url">釣魚網址範例</button>
+                <button class="chip chip-green" id="presetSafeUrl" data-i18n="preset_safe_url">正常網址範例</button>
+              </div>
+              <button class="btn btn-primary full mt-md" id="scanUrlBtn" data-i18n="btn_start_scan">開始檢查</button>
+            </div>
+
+            <!-- Message / Email pane -->
+            <div class="scan-pane" id="scan-pane-email">
+              <div class="row gap-xs wrap">
+                <button class="chip chip-rose" id="presetPiEmail" data-i18n="preset_pi">假 Offer（含 AI 注入）</button>
+                <button class="chip chip-green" id="presetNormalOffer" data-i18n="preset_ok_email">正常面試通知</button>
+              </div>
+              <input id="emailSubject" class="input mt-sm" data-ph="ph_subject" placeholder="主旨（選填）" />
+              <input id="emailSender" class="input mt-sm" data-ph="ph_sender" placeholder="寄件者（選填）" />
+              <textarea id="emailBody" class="input mt-sm" rows="6" data-ph="ph_body" placeholder="貼上郵件、WhatsApp 或 Telegram 訊息..."></textarea>
+              <button class="btn btn-primary full mt-md" id="scanEmailBtn" data-i18n="btn_start_scan">開始檢查</button>
+            </div>
+
+            <div id="scanError" class="alert alert-error hidden"></div>
+          </div>
+
+          <div class="card" id="scanResultBox">
+            <div class="empty-box tall">
+              <div class="empty-shield-wrap">
+                <svg class="ico-xl ico-breathe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+              </div>
+              <strong data-i18n="result_wait">等待掃描結果</strong>
+              <small data-i18n="result_hint">從左側選一個檔案、網址或訊息範例即可開始。</small>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- PAGE 3: HISTORY & VAULT -->
+      <section id="page-history" class="page">
+        <div class="page-head row-between wrap">
+          <div>
+            <h1 data-i18n="hist_title">紀錄與隔離區</h1>
+            <p data-i18n="hist_sub">查看過去的掃描結果、標記誤判，或安全還原隔離檔案。</p>
+          </div>
+          <div class="row gap-xs wrap">
+            <a class="btn btn-ghost" href="/api/reports/export?format=markdown" download data-i18n="btn_export">匯出報告</a>
+            <button class="btn btn-ghost" id="resetDemoBtn" data-i18n="btn_reset">清空測試紀錄</button>
+          </div>
+        </div>
+
+        <div class="seg mb-md" id="historyTabs">
+          <button class="seg-btn active" data-htab="incidents" data-i18n="htab_events">安全事件</button>
+          <button class="seg-btn" data-htab="quarantine" data-i18n="htab_vault">隔離區</button>
+        </div>
+
+        <div id="historyMessage" class="alert alert-ok hidden mb-md"></div>
+        <div id="historyError" class="alert alert-error hidden mb-md"></div>
+
+        <div id="history-pane-incidents">
+          <div class="grid-history">
+            <div class="card">
+              <div class="row-between mb-sm">
+                <span class="label-sm" data-i18n="filter_label">風險篩選</span>
+                <select id="filterRiskSelect" class="select">
+                  <option value="" data-i18n="opt_all">全部</option>
+                  <option value="critical">Critical</option>
+                  <option value="high">High</option>
+                  <option value="medium">Medium</option>
+                  <option value="low">Low</option>
+                  <option value="safe">Safe</option>
+                </select>
+              </div>
+              <div id="incidentList" class="stack-xs scroll-panel"></div>
+            </div>
+            <div class="card" id="incidentDetailBox">
+              <div class="empty-box tall" data-i18n="pick_event">點擊左側任一事件查看說明與操作。</div>
+            </div>
+          </div>
+        </div>
+
+        <div id="history-pane-quarantine" class="hidden">
+          <div class="card">
+            <div id="quarantineList" class="stack-sm"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Settings Modal -->
+    <div id="settingsModal" class="modal-backdrop hidden">
+      <div class="modal-card stack-md">
+        <div class="row-between">
+          <strong style="font-size:15px;color:var(--text-strong)" data-i18n="set_title">防護設定</strong>
+          <button class="icon-btn" id="closeSettingsBtn">✕</button>
+        </div>
+        <div id="settingsMessage" class="alert alert-ok hidden"></div>
+        <div>
+          <label class="label-sm" data-i18n="set_watch_dir">即時監控資料夾</label>
+          <input id="settingWatchDir" class="input mono mt-xs" />
+        </div>
+        <div>
+          <label class="label-sm" data-i18n="set_allowlist">信任網域白名單（每行一個）</label>
+          <textarea id="settingAllowlist" class="input mono mt-xs" rows="3" placeholder="github.com"></textarea>
+        </div>
+        <div class="mini-box">
+          <div class="row-between">
+            <span class="label-sm" data-i18n="set_ai_engine">AI 引擎</span>
+            <code id="aiProviderBadge">rule_fallback</code>
+          </div>
+          <button class="btn btn-ghost full mt-sm" id="testAiBtn" data-i18n="btn_test_ai">測試 AI 連線</button>
+          <div id="aiTestResult" class="alert hidden mt-sm"></div>
+        </div>
+        <div class="mini-box">
+          <div class="label-sm" data-i18n="set_ext_title">瀏覽器網頁防護（Chrome / Edge）</div>
+          <div class="list-sub mt-xs" data-i18n="set_ext_desc">
+            前往 <code>edge://extensions</code> 或 <code>chrome://extensions</code> → 開啟「開發人員模式」→「載入未封裝項目」，選擇 <code>browser-extension</code> 資料夾。
+          </div>
+        </div>
+        <div class="row gap-sm" style="justify-content:flex-end">
+          <button class="btn btn-primary" id="saveSettingsBtn" data-i18n="btn_save">儲存設定</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- AI Assistant Drawer -->
+    <div id="assistantDrawer" class="drawer hidden">
+      <div class="drawer-head">
+        <div>
+          <strong data-i18n="ai_drawer_title">✦ AI 安全助理</strong>
+          <small id="assistantContextLabel"></small>
+        </div>
+        <button class="icon-btn" id="closeAssistant">✕</button>
+      </div>
+      <div id="assistantMessages" class="drawer-body"></div>
+      <div class="drawer-foot">
+        <div id="assistantQuickPrompts" class="row gap-xs wrap mb-sm"></div>
+        <form id="assistantForm" class="row gap-xs">
+          <input id="assistantInput" class="input" data-ph="ph_chat" placeholder="輸入你的問題..." />
+          <button type="submit" class="btn btn-primary" data-i18n="btn_send">送出</button>
+        </form>
+      </div>
+    </div>
+
+    <script src="/static/app.js"></script>
+  </body>
+</html>

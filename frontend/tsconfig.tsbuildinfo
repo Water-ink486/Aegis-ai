@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/main.tsx","./src/types.ts","./src/api/client.ts","./src/components/assistantdrawer.tsx","./src/components/evidencelist.tsx","./src/components/riskbadge.tsx","./src/pages/dashboard.tsx","./src/pages/scancenter.tsx","./src/pages/securityhistory.tsx"],"version":"5.8.3"}

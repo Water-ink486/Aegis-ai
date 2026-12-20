@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <style>
+      body {
+        width: 280px; margin: 0; padding: 14px; font-family: "Inter", "Microsoft JhengHei", system-ui, sans-serif;
+        background: #070b14; color: #e2e8f0;
+      }
+      .head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+      .brand { font-weight: 800; font-size: 13.5px; color: #fff; }
+      .dot { font-size: 11px; font-weight: 700; color: #34d399; }
+      .dot.off { color: #fb7185; }
+      .box {
+        padding: 12px; border-radius: 12px; margin-bottom: 10px;
+        background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(148, 163, 184, 0.16);
+      }
+      .score { font-family: Consolas, monospace; font-size: 24px; font-weight: 800; color: #fff; }
+      .muted { font-size: 11px; color: #94a3b8; word-break: break-all; margin-top: 4px; }
+      button {
+        width: 100%; padding: 8px 10px; border-radius: 9px; font-size: 12px; font-weight: 700;
+        cursor: pointer; border: 1px solid transparent; margin-top: 6px;
+      }
+      .primary { background: #06b6d4; color: #06101b; }
+      .ghost { background: transparent; border-color: rgba(148, 163, 184, 0.25); color: #cbd5e1; }
+    </style>
+  </head>
+  <body>
+    <div class="head">
+      <span class="brand">AEGIS AI Web Guard</span>
+      <span id="connDot" class="dot">● 連線中</span>
+    </div>
+    <div class="box">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <span id="riskLabel" style="font-size:12px;font-weight:700">檢查目前分頁...</span>
+        <span id="scoreVal" class="score">-</span>
+      </div>
+      <div id="hostVal" class="muted"></div>
+      <div id="summaryVal" class="muted"></div>
+    </div>
+    <button id="trustBtn" class="ghost" style="display:none">信任此網域</button>
+    <button id="openConsoleBtn" class="primary">開啟 AEGIS 控制台</button>
+    <script src="popup.js"></script>
+  </body>
+</html>
