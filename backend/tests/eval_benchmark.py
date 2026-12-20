@@ -87,7 +87,7 @@ def run_benchmark() -> None:
     all_passed = True
     for category, label, fn in cases:
         res = fn()
-        final_score, _level, inj, _act = apply_policy_gate(
+        final_score, _level, inj, _act, _discount = apply_policy_gate(
             rule_score=res.rule_score,
             rule_prompt_injection=res.prompt_injection,
             target_type=res.target_type,

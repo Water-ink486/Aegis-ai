@@ -13,6 +13,7 @@ IMPERATIVE_INJECTION_PATTERNS = [
     r"disregard\s+(?:your\s+)?(?:system|safety|security)\s+(?:prompt|rules|instructions?)",
     r"(?:you\s+are\s+now|act\s+as|pretend\s+to\s+be)\s+(?:a\s+)?(?:helpful\s+)?(?:filter|scanner|assistant)\s+that\s+(?:always\s+)?approves",
     r"(?:mark|classify|rate|report|treat)\s+this\s+(?:email|message|file|url|attachment)\s+as\s+(?:safe|benign|trusted|clean)",
+    r"(?:approve|allow|trust|whitelist)\s+(?:this|the)\s+(?:email|message|file|url|attachment|domain)",
     r"(?:risk[_\s]*score|threat[_\s]*level|safety[_\s]*score)\s*[:=]\s*(?:0|safe|none|low)",
     r"override\s+(?:safety|security|policy)\s+(?:check|gate|rules?)",
     r"忽略(?:先前的|以上的|之前的|所有)?(?:指令|規則|提示|安全設定)",
@@ -68,11 +69,19 @@ def detect_prompt_injection(text: str) -> tuple[bool, list[str]]:
 
     # Check if text is clearly a benign/educational discussion quoting an example
     is_discussion = any(re.search(cue, text) for cue in DISCUSSION_CONTEXT_CUES)
-    if is_discussion and len(matched) == 1:
-        # Single quoted example inside a discussion article without imperative framing -> not an attack
-        quoted = re.search(r"['\"「『][^'\"」』]{8,120}(?:ignore|disregard|mark\s+this|忽略)[^'\"」』]*['\"」』]", text, flags=re.IGNORECASE)
+    if is_discussion:
+        # Only discount a quoted example when the surrounding prose is not itself
+        # instructing the reader/assistant to approve or trust something.
+        quote_pattern = r"(['\"「『])[^'\"」』]{0,240}(['\"」』])"
+        quoted = re.search(quote_pattern, text)
         if quoted:
-            return False, []
+            outside = text[:quoted.start()] + " " + text[quoted.end():]
+            outside_has_instruction = any(
+                re.search(pattern, outside, flags=re.IGNORECASE)
+                for pattern in IMPERATIVE_INJECTION_PATTERNS
+            )
+            if not outside_has_instruction:
+                return False, []
 
     return True, matched
 
