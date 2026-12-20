@@ -174,6 +174,20 @@ def test_url_spoof_detection_and_official_private_exceptions():
         assert not any(item.rule_id == "URL_BRAND_IMPERSONATION" for item in result.evidence), safe_domain
 
 
+def test_brand_detection_keeps_common_phishing_variants_over_warning_threshold():
+    phishing_urls = (
+        "https://microsoftupdate-center.com/login",
+        "https://app1e-id-verify.com/signin",
+        "https://login-microsoftonline.com.evil.xyz/auth",
+        "https://linkedln-jobs-offer.com/",
+        "https://docusign-review.com/",
+    )
+    for url in phishing_urls:
+        result = scan_url(url)
+        assert result.rule_score >= 40, (url, result.rule_score)
+        assert any(item.rule_id == "URL_BRAND_IMPERSONATION" for item in result.evidence), url
+
+
 def test_email_prompt_injection_blocked():
     res = scan_email(
         subject="Urgent Remote Job Offer",

@@ -52,14 +52,16 @@ def _is_local_address(host: str) -> bool:
 
 
 def _looks_like_brand_typosquat(host: str, brand: str) -> bool:
-    if len(brand) < 6 or host in COMMON_WORD_DOMAINS:
+    if host in COMMON_WORD_DOMAINS:
         return False
     compact = host.replace(".", "").replace("-", "")
     normalized = compact.replace("rn", "m").replace("1", "l").replace("0", "o")
     if brand in normalized and brand not in compact:
         return True
+    if len(brand) < 6:
+        return False
     # Catch one-edit variants such as paypaI / paypa1 while bounding work to short labels.
-    for label in host.split(".")[:-1]:
+    for label in re.split(r"[.-]", host):
         token = re.sub(r"[^a-z0-9]", "", label)
         if len(token) < 6 or len(token) > 18:
             continue
@@ -78,9 +80,16 @@ def _looks_like_brand_typosquat(host: str, brand: str) -> bool:
 
 def _contains_brand_token(host: str, brand: str) -> bool:
     labels = re.split(r"[.-]", host)
-    recognized_suffixes = ("secure", "login", "signin", "verify", "account", "support", "help")
+    recognized_suffixes = (
+        "secure", "login", "signin", "verify", "account", "support", "help",
+        "update", "center", "alert", "review", "jobs", "offer", "online", "auth",
+        "billing", "service", "identity", "portal", "id",
+    )
+    recognized_prefixes = ("login", "signin", "secure", "verify", "account", "auth", "my", "the")
     return any(
-        label == brand or any(label == brand + suffix for suffix in recognized_suffixes)
+        label == brand
+        or any(label == brand + suffix for suffix in recognized_suffixes)
+        or any(label == prefix + brand for prefix in recognized_prefixes)
         for label in labels
     )
 
@@ -316,7 +325,7 @@ def scan_url(
                 rule_id="URL_BRAND_IMPERSONATION",
                 category="phishing",
                 severity="high",
-                weight=36,
+                weight=42,
                 title="疑似冒用知名品牌名稱",
                 detail=f"網址包含品牌字樣 ({', '.join(matched_brands)})，但主網域並非官方網域。",
             )
