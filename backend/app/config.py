@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -58,6 +59,13 @@ class Settings:
         or os.getenv("RENDER", "").strip().lower() == "true"
     )
     ADMIN_TOKEN: str = os.getenv("AEGIS_ADMIN_TOKEN", "").strip()
+    EXTENSION_ID: str = os.getenv("AEGIS_EXTENSION_ID", "").strip()
+
+    @property
+    def extension_origin_regex(self) -> str | None:
+        if self.EXTENSION_ID:
+            return rf"^chrome-extension://{re.escape(self.EXTENSION_ID)}$"
+        return None
 
     @property
     def active_provider(self) -> str:

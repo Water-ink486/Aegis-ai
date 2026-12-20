@@ -62,6 +62,9 @@ class IncidentResponse(BaseModel):
     suggested_action: SuggestedAction
     ai_provider: str
     ai_confidence: float
+    pii_redacted_count: int = 0
+    feedback_adjustment: int = 0
+    post_click_steps: list[str] = Field(default_factory=list)
     status: IncidentStatus
     user_feedback: str | None
     created_at: str
@@ -76,6 +79,8 @@ class AuditLogEntry(BaseModel):
     actor: str
     action: str
     detail: dict[str, Any]
+    prev_hash: str = ""
+    entry_hash: str = ""
     created_at: str
 
 
@@ -159,6 +164,7 @@ class DashboardResponse(BaseModel):
     ai_provider: str
     monitor_running: bool
     watch_dir: str
+    public_demo_mode: bool = False
     posture_checks: list[PostureCheckItem]
     recent_incidents: list[IncidentResponse]
     last_checked_at: str | None

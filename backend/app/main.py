@@ -48,7 +48,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
-    allow_origin_regex=r"^(chrome|moz|edge)-extension://.*$",
+    allow_origin_regex=settings.extension_origin_regex,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -70,6 +70,7 @@ def health_check() -> dict:
         "service": "AEGIS AI",
         "ai_provider": settings.active_provider,
         "monitor_running": watcher_manager.is_running,
+        "public_demo_mode": settings.IS_PUBLIC_DEMO,
     }
 
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 from contextlib import contextmanager
@@ -25,9 +26,12 @@ CREATE TABLE IF NOT EXISTS incidents (
     ai_impact        TEXT,
     threat_reasons_json TEXT NOT NULL DEFAULT '[]',
     action_steps_json   TEXT NOT NULL DEFAULT '[]',
+    post_click_steps_json TEXT NOT NULL DEFAULT '[]',
     suggested_action TEXT NOT NULL,
     ai_provider      TEXT NOT NULL,
     ai_confidence    REAL NOT NULL DEFAULT 0.75,
+    pii_redacted_count INTEGER NOT NULL DEFAULT 0,
+    feedback_adjustment INTEGER NOT NULL DEFAULT 0,
     status           TEXT NOT NULL DEFAULT 'open',
     user_feedback    TEXT,
     created_at       TEXT NOT NULL,
@@ -52,6 +56,8 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     actor           TEXT NOT NULL,
     action          TEXT NOT NULL,
     detail_json     TEXT,
+    prev_hash       TEXT NOT NULL DEFAULT '',
+    entry_hash      TEXT NOT NULL DEFAULT '',
     created_at      TEXT NOT NULL
 );
 
@@ -88,9 +94,21 @@ def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _ensure_column(conn: sqlite3.Connection, table: str, col: str, ddl: str) -> None:
+    cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    if col not in cols:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+
+
 def init_db() -> None:
     with get_conn() as conn:
         conn.executescript(SCHEMA_SQL)
+        # Safe migrations for existing local DB files
+        _ensure_column(conn, "incidents", "post_click_steps_json", "TEXT NOT NULL DEFAULT '[]'")
+        _ensure_column(conn, "incidents", "pii_redacted_count", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column(conn, "incidents", "feedback_adjustment", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column(conn, "audit_logs", "prev_hash", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "audit_logs", "entry_hash", "TEXT NOT NULL DEFAULT ''")
         conn.execute("PRAGMA journal_mode=WAL;")
         conn.execute("PRAGMA foreign_keys=ON;")
         conn.commit()
@@ -107,6 +125,18 @@ def get_conn() -> Generator[sqlite3.Connection, None, None]:
         conn.close()
 
 
+def _compute_audit_hash(
+    prev_hash: str,
+    incident_id: str | None,
+    actor: str,
+    action: str,
+    detail_json: str,
+    created_at: str,
+) -> str:
+    payload = f"{prev_hash}|{incident_id or ''}|{actor}|{action}|{detail_json}|{created_at}"
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
 def log_audit(
     conn: sqlite3.Connection,
     *,
@@ -115,19 +145,52 @@ def log_audit(
     incident_id: str | None = None,
     detail: dict[str, Any] | None = None,
 ) -> None:
+    last = conn.execute("SELECT entry_hash FROM audit_logs ORDER BY id DESC LIMIT 1").fetchone()
+    prev_hash = last["entry_hash"] if last and last["entry_hash"] else "GENESIS"
+    detail_json = json.dumps(detail or {}, ensure_ascii=False)
+    created_at = utc_now_iso()
+    entry_hash = _compute_audit_hash(prev_hash, incident_id, actor, action, detail_json, created_at)
     conn.execute(
         """
-        INSERT INTO audit_logs (incident_id, actor, action, detail_json, created_at)
-        VALUES (?, ?, ?, ?, ?)
+        INSERT INTO audit_logs (incident_id, actor, action, detail_json, prev_hash, entry_hash, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         """,
         (
             incident_id,
             actor,
             action,
-            json.dumps(detail or {}, ensure_ascii=False),
-            utc_now_iso(),
+            detail_json,
+            prev_hash,
+            entry_hash,
+            created_at,
         ),
     )
+
+
+def verify_audit_chain() -> dict[str, Any]:
+    """Verify tamper-evidence of the audit_logs SHA-256 hash chain."""
+    with get_conn() as conn:
+        rows = conn.execute("SELECT * FROM audit_logs ORDER BY id ASC").fetchall()
+    expected_prev = "GENESIS"
+    for r in rows:
+        if not r["entry_hash"]:
+            # Legacy pre-chain row
+            expected_prev = r["entry_hash"] or expected_prev
+            continue
+        if r["prev_hash"] != expected_prev:
+            return {"valid": False, "entries": len(rows), "broken_at_id": r["id"]}
+        recomputed = _compute_audit_hash(
+            r["prev_hash"],
+            r["incident_id"],
+            r["actor"],
+            r["action"],
+            r["detail_json"] or "{}",
+            r["created_at"],
+        )
+        if recomputed != r["entry_hash"]:
+            return {"valid": False, "entries": len(rows), "broken_at_id": r["id"]}
+        expected_prev = r["entry_hash"]
+    return {"valid": True, "entries": len(rows), "head_hash": expected_prev}
 
 
 def get_setting(key: str, default: Any = None) -> Any:

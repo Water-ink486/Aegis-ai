@@ -4,7 +4,7 @@ from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi.responses import JSONResponse, PlainTextResponse
 
 from app import config as app_config
-from app.db import get_conn, log_audit, utc_now_iso
+from app.db import get_conn, log_audit, utc_now_iso, verify_audit_chain
 from app.schemas import (
     AssistantChatRequest,
     AssistantChatResponse,
@@ -79,14 +79,22 @@ def get_similar_memories(incident_id: str) -> list[dict]:
     return [item for item in items if item["id"] != incident_id]
 
 
+@router.get("/audit/verify")
+def verify_audit_integrity() -> dict:
+    """Verify tamper-evidence of the SQLite audit log SHA-256 hash chain."""
+    return verify_audit_chain()
+
+
 @router.get("/reports/export")
 def export_security_report(format: str = Query(default="json", pattern="^(json|markdown)$")):
     """Export security incidents & user feedback dataset (ready for reporting or Adaption LEARN loop)."""
     incidents = list_incidents(limit=200)
+    chain_status = verify_audit_chain()
     if format == "json":
         payload = {
             "system": "AEGIS AI",
             "exported_at": utc_now_iso(),
+            "audit_chain_verification": chain_status,
             "total_incidents": len(incidents),
             "feedback_samples": sum(1 for i in incidents if i.user_feedback is not None),
             "incidents": [i.model_dump() for i in incidents],

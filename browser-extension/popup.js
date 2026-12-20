@@ -19,10 +19,10 @@ async function init() {
     dot.textContent = `● 已保護 (${st.checked_urls})`;
     dot.className = "dot";
   } catch {
-    dot.textContent = "● 未啟動";
+    dot.textContent = "● 防護離線";
     dot.className = "dot off";
-    riskLabel.textContent = "請先啟動 AEGIS AI";
-    summaryVal.textContent = "執行 start.ps1 後即可自動檢測網頁。";
+    riskLabel.textContent = "防護離線（Offline）";
+    summaryVal.textContent = "請先啟動本機 AEGIS AI（執行 start.ps1）以啟用即時網頁防護。";
     return;
   }
 

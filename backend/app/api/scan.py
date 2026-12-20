@@ -14,7 +14,7 @@ from app.schemas import (
     ScanUrlRequest,
 )
 from app.services.incident_service import run_incident_pipeline
-from app.services.scanner.email_scanner import scan_email
+from app.services.scanner.email_scanner import parse_eml_bytes, scan_email
 from app.services.scanner.file_scanner import scan_file_bytes, scan_file_path
 from app.services.scanner.url_scanner import scan_url
 
@@ -27,6 +27,18 @@ async def scan_uploaded_file(file: UploadFile = File(...)) -> IncidentResponse:
     data = await file.read()
     if len(data) > settings.MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="檔案超過 25MB MVP 掃描上限")
+
+    if filename.lower().endswith(".eml"):
+        allowlist = get_setting("allowlisted_domains", [])
+        subj, sender, body, hdrs = parse_eml_bytes(data)
+        scan = scan_email(
+            subject=subj or filename,
+            sender=sender,
+            body=body,
+            allowlisted_domains=allowlist,
+            headers=hdrs,
+        )
+        return run_incident_pipeline(scan, source="scan_eml")
 
     # Save uploaded copy inside controlled uploads/ directory so user can demo quarantine & restore safely
     safe_name = f"{uuid.uuid4().hex[:8]}_{filename}"

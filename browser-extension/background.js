@@ -1,5 +1,6 @@
 const API_BASE = "http://127.0.0.1:8000";
 const recentTabChecks = new Map();
+const urlResultCache = new Map(); // 60s short-lived cache per URL
 
 function isCheckableUrl(url) {
   return typeof url === "string" && (url.startsWith("http://") || url.startsWith("https://"));
@@ -46,6 +47,16 @@ async function checkTabUrl(tabId, url, force = false) {
       return prev.result;
     }
   }
+  if (!force) {
+    const cached = urlResultCache.get(url);
+    if (cached && Date.now() - cached.ts < 60_000) {
+      if (tabId) {
+        await setTabBadge(tabId, cached.result.risk_level, cached.result.score);
+        chrome.tabs.sendMessage(tabId, { type: "AEGIS_STATUS_UPDATE", status: cached.result }).catch(() => {});
+      }
+      return cached.result;
+    }
+  }
 
   const bypassUrls = await getBypassList();
   if (bypassUrls.includes(url)) {
@@ -66,6 +77,7 @@ async function checkTabUrl(tabId, url, force = false) {
 
   try {
     const result = await evaluateUrl(url);
+    urlResultCache.set(url, { ts: Date.now(), result });
     if (tabId) {
       recentTabChecks.set(tabId, { url, ts: Date.now(), result });
     }

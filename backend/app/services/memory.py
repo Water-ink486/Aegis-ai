@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from typing import Any
 
 from app.db import get_conn
@@ -34,6 +33,42 @@ def find_similar_incidents(target_type: str, sha256: str | None, limit: int = 3)
             (target_type, limit),
         ).fetchall()
     return [dict(r) for r in rows]
+
+
+def compute_feedback_discount(
+    target_type: str,
+    sha256: str | None,
+    host_or_sender: str | None,
+) -> int:
+    """
+    If the user previously marked false_positive on the same sha256 or same domain/sender,
+    return a bounded negative score adjustment (-15 per match, capped at -25).
+    """
+    with get_conn() as conn:
+        fp_count = 0
+        if sha256:
+            fp_count += int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM incidents WHERE sha256 = ? AND user_feedback = 'false_positive'",
+                    (sha256,),
+                ).fetchone()[0]
+            )
+        if fp_count == 0 and host_or_sender:
+            clean_key = host_or_sender.strip().lower()
+            if clean_key:
+                fp_count += int(
+                    conn.execute(
+                        """
+                        SELECT COUNT(*) FROM incidents
+                        WHERE target_type = ? AND user_feedback = 'false_positive'
+                          AND lower(target_label) LIKE ?
+                        """,
+                        (target_type, f"%{clean_key}%"),
+                    ).fetchone()[0]
+                )
+    if fp_count <= 0:
+        return 0
+    return max(-25, -15 * fp_count)
 
 
 def build_memory_summary(memories: list[dict[str, Any]]) -> str:

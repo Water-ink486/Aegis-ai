@@ -1,5 +1,7 @@
 # AEGIS AI — Autonomous AI Security System
 
+[![AEGIS AI CI](https://github.com/Water-ink486/Aegis-ai/actions/workflows/ci.yml/badge.svg)](https://github.com/Water-ink486/Aegis-ai/actions/workflows/ci.yml)
+
 > **Your Computer. Your Guardian.**  
 > Built for **ForgeHacks** — an explainable, prompt-injection-resistant, human-in-the-loop personal AI security guardian (featuring **Adaption-ready memory/feedback** and **Kariaa Future of Work** recruitment-scam protection).
 

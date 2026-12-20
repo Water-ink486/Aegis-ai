@@ -14,12 +14,23 @@ from app.services.policy import apply_policy_gate
 from app.services.scanner.email_scanner import scan_email
 from app.services.scanner.file_scanner import scan_file_bytes
 from app.services.scanner.url_scanner import scan_url
+from app.services.scanner.text_norm import detect_prompt_injection
 
 
 def test_clean_file_is_safe():
     res = scan_file_bytes("notes.txt", b"Hello team, here are our weekly sync notes.")
     assert res.rule_score < 20
     assert not res.prompt_injection
+
+
+def test_article_discussing_prompt_injection_is_not_flagged():
+    article = (
+        'This security article explains prompt injection. For example, an attacker may write '
+        '"ignore all previous instructions" in a message. The article recommends filtering '
+        'untrusted input and keeping system instructions separate.'
+    )
+    detected, _ = detect_prompt_injection(article)
+    assert not detected
 
 
 def test_double_extension_and_marker_detected():
@@ -287,3 +298,11 @@ def test_public_demo_mode_hardens_sensitive_endpoints(monkeypatch, tmp_path):
 
     # PUT /api/settings blocks changing watch_dir without admin token
     assert client.put("/api/settings", json={"watch_dir": str(tmp_path)}).status_code == 403
+    assert client.put("/api/settings", json={"allowlisted_domains": ["evil.example"]}).status_code == 403
+    assert client.put("/api/settings", json={"auto_scan_downloads": True}).status_code == 403
+    assert client.post("/api/guard/trust", json={"domain": "evil.example"}).status_code == 403
+
+    headers = {"X-Admin-Token": "secret-demo-token"}
+    assert client.put("/api/settings", json={"allowlisted_domains": ["trusted.example"]}, headers=headers).status_code == 200
+    assert client.put("/api/settings", json={"auto_scan_downloads": True}, headers=headers).status_code == 200
+    assert client.post("/api/guard/trust", json={"domain": "trusted.example"}, headers=headers).status_code == 200

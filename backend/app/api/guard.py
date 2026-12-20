@@ -4,9 +4,10 @@ import threading
 import time
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel
 
+from app.config import settings
 from app.db import get_setting, set_setting
 from app.services.incident_service import run_incident_pipeline
 from app.services.notifier import notify_threat
@@ -132,8 +133,16 @@ def check_opened_url(payload: GuardUrlRequest) -> dict:
 
 
 @router.post("/trust")
-def trust_domain(payload: TrustDomainRequest) -> dict:
+def trust_domain(
+    payload: TrustDomainRequest,
+    x_admin_token: str | None = Header(default=None),
+) -> dict:
     """Allow the user to trust a domain directly from the browser extension warning page/popup."""
+    if settings.IS_PUBLIC_DEMO and (not settings.ADMIN_TOKEN or x_admin_token != settings.ADMIN_TOKEN):
+        raise HTTPException(
+            status_code=403,
+            detail="公開展示模式已保護信任白名單（僅本機模式或帶管理金鑰可修改）。",
+        )
     raw = payload.domain.strip().lower()
     if "://" in raw:
         raw = (urlparse(raw).hostname or "").lower()

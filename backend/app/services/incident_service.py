@@ -12,8 +12,12 @@ from app.schemas import (
     IncidentResponse,
     ScanResultEvidence,
 )
-from app.services.brain import analyze_evidence
-from app.services.memory import build_memory_summary, find_similar_incidents
+from app.services.brain import analyze_evidence, build_post_click_steps
+from app.services.memory import (
+    build_memory_summary,
+    compute_feedback_discount,
+    find_similar_incidents,
+)
 from app.services.policy import apply_policy_gate
 
 
@@ -21,6 +25,9 @@ def row_to_incident(row: Any, quarantine_item_id: str | None = None) -> Incident
     evidence_raw = json.loads(row["evidence_json"])
     reasons_raw = json.loads(row["threat_reasons_json"] or "[]")
     steps_raw = json.loads(row["action_steps_json"] or "[]")
+    post_click_raw = json.loads(row["post_click_steps_json"] if "post_click_steps_json" in row.keys() and row["post_click_steps_json"] else "[]")
+    pii_cnt = int(row["pii_redacted_count"]) if "pii_redacted_count" in row.keys() and row["pii_redacted_count"] is not None else 0
+    fb_adj = int(row["feedback_adjustment"]) if "feedback_adjustment" in row.keys() and row["feedback_adjustment"] is not None else 0
     can_quarantine = (
         row["target_type"] == "file"
         and bool(row["target_path"])
@@ -42,9 +49,12 @@ def row_to_incident(row: Any, quarantine_item_id: str | None = None) -> Incident
         ai_impact=row["ai_impact"] or "",
         threat_reasons=reasons_raw,
         action_steps=steps_raw,
+        post_click_steps=post_click_raw,
         suggested_action=row["suggested_action"],
         ai_provider=row["ai_provider"],
         ai_confidence=float(row["ai_confidence"]),
+        pii_redacted_count=pii_cnt,
+        feedback_adjustment=fb_adj,
         status=row["status"],
         user_feedback=row["user_feedback"],
         created_at=row["created_at"],
@@ -58,14 +68,19 @@ def run_incident_pipeline(scan: ScanResultEvidence, *, source: str) -> IncidentR
     """DETECT -> ANALYZE -> DECIDE -> RECORD (never auto-deletes files)."""
     memories = find_similar_incidents(scan.target_type, scan.sha256)
     memory_summary = build_memory_summary(memories)
-    analysis, provider = analyze_evidence(scan, memory_summary)
+    host_or_sender = str(scan.metadata.get("host") or scan.metadata.get("sender_domain") or scan.metadata.get("sender") or "")
+    raw_discount = compute_feedback_discount(scan.target_type, scan.sha256, host_or_sender)
 
-    final_score, risk_level, injection_detected, suggested_action = apply_policy_gate(
+    analysis, provider, pii_redacted_count = analyze_evidence(scan, memory_summary)
+
+    final_score, risk_level, injection_detected, suggested_action, applied_discount = apply_policy_gate(
         rule_score=scan.rule_score,
         rule_prompt_injection=scan.prompt_injection,
         target_type=scan.target_type,
         analysis=analysis,
+        feedback_discount=raw_discount,
     )
+    post_click = build_post_click_steps(scan.target_type, final_score)
 
     incident_id = str(uuid.uuid4())
     now = utc_now_iso()
@@ -77,9 +92,10 @@ def run_incident_pipeline(scan: ScanResultEvidence, *, source: str) -> IncidentR
                 id, source, target_type, target_label, target_path, sha256,
                 rule_score, final_score, risk_level, prompt_injection,
                 evidence_json, ai_summary, ai_impact, threat_reasons_json,
-                action_steps_json, suggested_action, ai_provider, ai_confidence,
+                action_steps_json, post_click_steps_json, suggested_action, ai_provider,
+                ai_confidence, pii_redacted_count, feedback_adjustment,
                 status, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)
             """,
             (
                 incident_id,
@@ -97,9 +113,12 @@ def run_incident_pipeline(scan: ScanResultEvidence, *, source: str) -> IncidentR
                 analysis.potential_impact,
                 json.dumps(analysis.threat_reasons, ensure_ascii=False),
                 json.dumps(analysis.action_steps, ensure_ascii=False),
+                json.dumps(post_click, ensure_ascii=False),
                 suggested_action,
                 provider,
                 analysis.confidence,
+                pii_redacted_count,
+                applied_discount,
                 now,
                 now,
             ),
@@ -157,6 +176,8 @@ def get_incident_by_id(incident_id: str) -> IncidentDetailResponse | None:
             actor=a["actor"],
             action=a["action"],
             detail=json.loads(a["detail_json"] or "{}"),
+            prev_hash=a["prev_hash"] if "prev_hash" in a.keys() else "",
+            entry_hash=a["entry_hash"] if "entry_hash" in a.keys() else "",
             created_at=a["created_at"],
         )
         for a in audits

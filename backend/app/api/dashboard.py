@@ -60,6 +60,7 @@ def _build_dashboard(refresh_posture: bool = False) -> DashboardResponse:
         ai_provider=settings.active_provider,
         monitor_running=watcher_manager.is_running,
         watch_dir=watcher_manager.watch_dir,
+        public_demo_mode=settings.IS_PUBLIC_DEMO,
         posture_checks=checks,
         recent_incidents=recent,
         last_checked_at=checked_at,

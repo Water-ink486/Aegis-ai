@@ -28,14 +28,14 @@ def update_settings(
     payload: SettingsUpdateRequest,
     x_admin_token: str | None = Header(default=None),
 ) -> dict:
+    if settings.IS_PUBLIC_DEMO and (
+        not settings.ADMIN_TOKEN or x_admin_token != settings.ADMIN_TOKEN
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="公開展示模式不允許修改伺服器設定（僅本機模式或帶管理金鑰可用）。",
+        )
     if payload.watch_dir is not None and payload.watch_dir.strip():
-        if settings.IS_PUBLIC_DEMO and (
-            not settings.ADMIN_TOKEN or x_admin_token != settings.ADMIN_TOKEN
-        ):
-            raise HTTPException(
-                status_code=403,
-                detail="公開展示模式不允許變更伺服器監控資料夾路徑。",
-            )
         clean_dir = payload.watch_dir.strip()
         watcher_manager.set_watch_dir(clean_dir)
         set_setting("watch_dir", watcher_manager.watch_dir)

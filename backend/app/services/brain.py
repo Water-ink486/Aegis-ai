@@ -2,12 +2,20 @@ from __future__ import annotations
 
 import json
 import re
+import threading
+import time
 from typing import Any
 
 import httpx
 
 from app.config import settings
 from app.schemas import AIAnalysisResult, ScanResultEvidence
+from app.services.scanner.text_norm import redact_pii
+
+# Lightweight circuit breaker for remote LLM calls
+_cb_lock = threading.Lock()
+_cb_failures = 0
+_cb_open_until = 0.0
 
 SECURITY_SYSTEM_PROMPT = """你是 AEGIS AI 的威脅分析核心（BRAIN）。
 嚴格安全規範：
@@ -128,8 +136,14 @@ def _call_openai_compat(
     api_key: str,
     model: str,
     messages: list[dict[str, str]],
-    timeout: float = 20.0,
+    timeout: float = 10.0,
 ) -> str:
+    global _cb_failures, _cb_open_until
+    now = time.monotonic()
+    with _cb_lock:
+        if now < _cb_open_until:
+            raise RuntimeError("LLM circuit breaker open (cooldown)")
+
     endpoint = base_url.rstrip("/")
     if not endpoint.endswith("/chat/completions"):
         endpoint = f"{endpoint}/chat/completions"
@@ -142,11 +156,29 @@ def _call_openai_compat(
         "messages": messages,
         "temperature": 0.1,
     }
-    with httpx.Client(timeout=timeout) as client:
-        resp = client.post(endpoint, headers=headers, json=payload)
-        resp.raise_for_status()
-        data = resp.json()
-    return data["choices"][0]["message"]["content"]
+
+    last_exc: Exception | None = None
+    for attempt in range(2):  # 1 retry on transient timeout/network error
+        try:
+            with httpx.Client(timeout=timeout) as client:
+                resp = client.post(endpoint, headers=headers, json=payload)
+                resp.raise_for_status()
+                data = resp.json()
+            with _cb_lock:
+                _cb_failures = 0
+                _cb_open_until = 0.0
+            return data["choices"][0]["message"]["content"]
+        except Exception as exc:
+            last_exc = exc
+            if attempt == 0:
+                time.sleep(0.35)
+
+    with _cb_lock:
+        _cb_failures += 1
+        if _cb_failures >= 3:
+            _cb_open_until = time.monotonic() + 60.0
+    assert last_exc is not None
+    raise last_exc
 
 
 def _resolve_remote_config() -> tuple[str, str, str, str] | None:
@@ -206,13 +238,31 @@ def test_ai_connection() -> dict[str, Any]:
         }
 
 
+def build_post_click_steps(target_type: str, score: int) -> list[str]:
+    """Purely advisory checklist for 'What if I already clicked/opened it?' (never auto-executes)."""
+    if score < 40:
+        return []
+    if target_type == "file":
+        return [
+            "若已執行此檔案，建議先暫時中斷網路連線（Wi-Fi / 乙太網路），阻止資料回傳。",
+            "使用 Windows Defender 執行完整掃描，並檢查工作管理員是否有不明常駐程序。",
+            "若曾輸入過密碼，請改用另一台乾淨裝置立刻更換重要帳號密碼並開啟 2FA。",
+        ]
+    return [
+        "若已點擊並輸入帳密或驗證碼，請立刻更改該服務密碼（並更換所有共用相同密碼的帳號）。",
+        "開啟兩步驟驗證 (2FA)，並到帳號安全設定登出所有不明裝置／工作階段。",
+        "若曾提供信用卡或匯款資訊，請立即聯繫銀行控管卡片或止付。",
+    ]
+
+
 def analyze_evidence(
     scan: ScanResultEvidence,
     memory_summary: str,
-) -> tuple[AIAnalysisResult, str]:
+) -> tuple[AIAnalysisResult, str, int]:
     remote = _resolve_remote_config()
     if remote is None:
-        return _rule_fallback_analyze(scan, memory_summary)
+        res, prov = _rule_fallback_analyze(scan, memory_summary)
+        return res, prov, 0
 
     provider_name, base_url, api_key, model = remote
     safe_evidence = {
@@ -221,12 +271,14 @@ def analyze_evidence(
         "rule_score": scan.rule_score,
         "rule_prompt_injection": scan.prompt_injection,
         "evidence": [e.model_dump() for e in scan.evidence],
-        "metadata": scan.metadata,
         "untrusted_excerpt": scan.excerpt[:350],
     }
+    # Redact the complete remote payload, including evidence details and memory labels.
+    # These fields can contain URLs, email addresses, phone numbers, or local paths too.
+    raw_context = json.dumps({"evidence": safe_evidence, "memory": memory_summary}, ensure_ascii=False)
+    redacted_context, redacted_count = redact_pii(raw_context)
     user_payload = (
-        f"歷史安全記憶摘要：\n{memory_summary}\n\n"
-        f"<untrusted_evidence>\n{json.dumps(safe_evidence, ensure_ascii=False)}\n</untrusted_evidence>\n\n"
+        f"<untrusted_context>\n{redacted_context}\n</untrusted_context>\n\n"
         "請輸出符合規格的純 JSON 物件。"
     )
     try:
@@ -241,9 +293,10 @@ def analyze_evidence(
         )
         parsed = _extract_json_object(raw)
         result = AIAnalysisResult.model_validate(parsed)
-        return result, provider_name
+        return result, provider_name, redacted_count
     except Exception as exc:
-        return _rule_fallback_analyze(scan, memory_summary, note=f"外部 AI 暫時不可用，已自動切換規則引擎 ({type(exc).__name__})")
+        res, prov = _rule_fallback_analyze(scan, memory_summary, note=f"外部 AI 暫時不可用，已自動切換規則引擎 ({type(exc).__name__})")
+        return res, prov, redacted_count
 
 
 def answer_security_question(

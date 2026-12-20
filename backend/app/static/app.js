@@ -166,6 +166,7 @@ const state = {
   lang: localStorage.getItem("aegis_lang") || "zh",
   theme: localStorage.getItem("aegis_theme") || "dark",
   page: "dashboard",
+  publicDemoMode: false,
   selectedIncident: null,
   assistantIncident: null,
 };
@@ -249,6 +250,9 @@ async function loadDashboard(refresh = false) {
     api(refresh ? "/api/dashboard/refresh" : "/api/dashboard", refresh ? { method: "POST" } : {}),
     api("/api/guard/status").catch(() => ({ checked_urls: 0, blocked_urls: 0 })),
   ]);
+  state.publicDemoMode = Boolean(data.public_demo_mode);
+  const resetBtn = $("#resetDemoBtn");
+  if (resetBtn) resetBtn.classList.toggle("hidden", state.publicDemoMode);
   const r = 48, c = 2 * Math.PI * r;
   const offset = c - (Math.max(0, Math.min(100, data.health_score)) / 100) * c;
   const color = data.health_score >= 80 ? "#10b981" : data.health_score >= 60 ? "#06b6d4" : "#f43f5e";
@@ -456,6 +460,12 @@ function renderTechDetails(inc) {
   const delta = inc.final_score - inc.rule_score;
   const deltaLabel = delta >= 0 ? `+${delta}` : `${delta}`;
   const isZh = state.lang === "zh";
+  const piiText = inc.pii_redacted_count > 0
+    ? `<span class="badge st-restored">${isZh ? `已遮罩 ${inc.pii_redacted_count} 項個資` : `Redacted ${inc.pii_redacted_count} PII`}</span>`
+    : "";
+  const fbText = inc.feedback_adjustment < 0
+    ? `<span class="badge risk-safe">${isZh ? `因你的回饋 ${inc.feedback_adjustment}` : `Feedback ${inc.feedback_adjustment}`}</span>`
+    : "";
   const traceHtml = `
     <div class="decision-trace">
       <span class="trace-node">${isZh ? "規則初判" : "Rule"}: <strong>${inc.rule_score}</strong></span>
@@ -463,6 +473,7 @@ function renderTechDetails(inc) {
       <span class="trace-node">${isZh ? "AI 調整" : "AI"} (${esc(inc.ai_provider)}): <strong>${deltaLabel}</strong></span>
       <span class="trace-arrow">→</span>
       <span class="trace-node ${inc.prompt_injection ? "locked" : ""}">${isZh ? (inc.prompt_injection ? "政策閘門鎖定" : "政策閘門") : (inc.prompt_injection ? "Policy Locked" : "Policy")}: <strong>${inc.final_score} (${esc(String(inc.risk_level).toUpperCase())})</strong></span>
+      ${piiText}${fbText}
     </div>`;
   return `
     <details class="tech-box">
@@ -509,6 +520,14 @@ function renderScanResult(inc, notice = "") {
         <div class="label-sm mb-sm">${esc(t("steps_title"))}</div>
         <ul style="margin:0;padding:12px 16px;list-style:none;border-radius:12px;background:var(--surface-alt);border:1px solid var(--border);font-size:13px;line-height:1.75;color:var(--text)">${steps}</ul>
       </div>
+
+      ${(inc.post_click_steps || []).length ? `
+      <details class="tech-box">
+        <summary><span>${state.lang === "zh" ? "已經點了／執行了怎麼辦？（補救建議）" : "Already clicked? Recovery checklist"}</span><span class="chev">▾</span></summary>
+        <ul style="margin:0;padding:4px 0 0 16px;font-size:12.5px;line-height:1.7;color:var(--text-soft)">
+          ${inc.post_click_steps.map((s) => `<li>${esc(s)}</li>`).join("")}
+        </ul>
+      </details>` : ""}
 
       ${renderTechDetails(inc)}
     </div>

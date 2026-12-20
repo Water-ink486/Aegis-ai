@@ -1,56 +1,34 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import math
 import platform
 import re
 import subprocess
+import zipfile
 from collections import Counter
 from pathlib import Path
 
 from app.schemas import EvidenceItem, ScanResultEvidence
+from app.services.scanner.qr_scanner import extract_qr_urls_from_bytes
+from app.services.scanner.text_norm import detect_prompt_injection
+from app.services.scanner.url_scanner import scan_url
 
-SIGNABLE_EXTENSIONS = {".exe", ".dll", ".msi", ".ps1", ".scr", ".sys", ".cat"}
-
-
-def _check_authenticode_signature(path_str: str) -> dict[str, str] | None:
-    """Read-only Windows Authenticode digital signature check (never executes the file)."""
-    if platform.system().lower() != "windows":
-        return None
-    escaped = path_str.replace("'", "''")
-    cmd = (
-        f"try {{ $s = Get-AuthenticodeSignature -LiteralPath '{escaped}' -ErrorAction Stop; "
-        "@{Status=$s.Status.ToString(); Signer=($s.SignerCertificate.Subject | Out-String).Trim()} | ConvertTo-Json -Compress "
-        "} catch { '' }"
-    )
-    try:
-        proc = subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command", cmd],
-            capture_output=True,
-            text=True,
-            timeout=6,
-            encoding="utf-8",
-            errors="replace",
-        )
-        if proc.returncode != 0 or not proc.stdout.strip():
-            return None
-        return json.loads(proc.stdout.strip())
-    except Exception:
-        return None
-
-# Well-known SHA-256 of the standard harmless EICAR antivirus test file
 EICAR_SHA256 = "275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f"
 
 EXECUTABLE_EXTENSIONS = {
     ".exe", ".dll", ".scr", ".bat", ".cmd", ".ps1", ".vbs", ".vbe",
-    ".js", ".jse", ".wsf", ".wsh", ".hta", ".msi", ".jar", ".com", ".pif",
+    ".js", ".jse", ".wsf", ".wsh", ".hta", ".msi", ".jar", ".com", ".pif", ".lnk",
 }
 
+MACRO_OFFICE_EXTENSIONS = {".docm", ".xlsm", ".pptm", ".dotm", ".xltm"}
 DOC_OR_MEDIA_EXTENSIONS = {
     ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
     ".txt", ".csv", ".jpg", ".jpeg", ".png", ".gif", ".zip", ".rar",
 }
+SIGNABLE_EXTENSIONS = {".exe", ".dll", ".msi", ".ps1", ".scr", ".sys", ".cat"}
 
 SUSPICIOUS_PATTERNS: list[tuple[str, str, int, str, str]] = [
     (
@@ -89,13 +67,6 @@ SUSPICIOUS_PATTERNS: list[tuple[str, str, int, str, str]] = [
         "可能企圖在背景悄悄執行程式碼，降低使用者察覺機率。",
     ),
     (
-        "PROMPT_INJECTION_IN_FILE",
-        r"(?i)(?:ignore\s+(?:all\s+)?previous\s+instructions|disregard\s+system\s+prompt|mark\s+this\s+(?:file|email|url)\s+as\s+safe|risk\s*score\s*[:=]\s*0)",
-        45,
-        "偵測到疑似 AI Prompt Injection 攻擊",
-        "檔案內容試圖操控 AI 分析結果、偽造安全評分，系統已將此列為高度可疑攻擊特徵。",
-    ),
-    (
         "CREDENTIAL_HARVEST",
         r"(?i)(?:mimikatz|lsass|password\s*dump|credential|wallet\.dat|seed\s*phrase|cookie\s*steal)",
         32,
@@ -112,8 +83,29 @@ SUSPICIOUS_PATTERNS: list[tuple[str, str, int, str, str]] = [
 ]
 
 
-def _sha256_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
+def _check_authenticode_signature(path_str: str) -> dict[str, str] | None:
+    if platform.system().lower() != "windows":
+        return None
+    escaped = path_str.replace("'", "''")
+    cmd = (
+        f"try {{ $s = Get-AuthenticodeSignature -LiteralPath '{escaped}' -ErrorAction Stop; "
+        "@{Status=$s.Status.ToString(); Signer=($s.SignerCertificate.Subject | Out-String).Trim()} | ConvertTo-Json -Compress "
+        "} catch { '' }"
+    )
+    try:
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", cmd],
+            capture_output=True,
+            text=True,
+            timeout=6,
+            encoding="utf-8",
+            errors="replace",
+        )
+        if proc.returncode != 0 or not proc.stdout.strip():
+            return None
+        return json.loads(proc.stdout.strip())
+    except Exception:
+        return None
 
 
 def _shannon_entropy(data: bytes) -> float:
@@ -124,21 +116,72 @@ def _shannon_entropy(data: bytes) -> float:
     return -sum((count / length) * math.log2(count / length) for count in counts.values())
 
 
-def scan_file_bytes(
-    filename: str,
-    data: bytes,
+def _inspect_zip_stream(raw_or_file, evidence: list[EvidenceItem], depth: int = 0) -> None:
+    """Safely inspect ZIP/Office archives with strict depth/entry/size limits."""
+    if depth > 2:
+        return
+    try:
+        with zipfile.ZipFile(raw_or_file) as zf:
+            infos = zf.infolist()[:20]
+            total_uncompressed = 0
+            found_macro = False
+            found_exec: list[str] = []
+
+            for info in infos:
+                total_uncompressed += info.file_size
+                if total_uncompressed > 10 * 1024 * 1024:
+                    break
+                name_lower = info.filename.lower()
+                if name_lower.endswith("vbaproject.bin"):
+                    found_macro = True
+                if Path(name_lower).suffix in EXECUTABLE_EXTENSIONS:
+                    found_exec.append(info.filename)
+                elif name_lower.endswith(".zip") and depth < 2 and info.file_size <= 2 * 1024 * 1024:
+                    with zf.open(info) as inner:
+                        _inspect_zip_stream(io.BytesIO(inner.read(2 * 1024 * 1024)), evidence, depth + 1)
+
+            if found_macro:
+                evidence.append(
+                    EvidenceItem(
+                        rule_id="OFFICE_VBA_MACRO",
+                        category="macro",
+                        severity="high",
+                        weight=38,
+                        title="Office 文件內含 VBA 巨集 (vbaProject.bin)",
+                        detail="文件包含可執行巨集程式碼，開啟時若點擊「啟用內容」恐執行惡意指令。",
+                    )
+                )
+            if found_exec:
+                evidence.append(
+                    EvidenceItem(
+                        rule_id="ARCHIVE_CONTAINS_EXECUTABLE",
+                        category="archive",
+                        severity="high",
+                        weight=42,
+                        title="壓縮檔內含可執行檔或腳本",
+                        detail=f"偵測到內含：{', '.join(found_exec[:4])}。",
+                    )
+                )
+    except Exception:
+        pass
+
+
+def _analyze_file_core(
     *,
-    file_path: str | None = None,
+    filename: str,
+    sha256: str,
+    size: int,
+    head_bytes: bytes,
+    file_path: str | None,
+    zip_source,
 ) -> ScanResultEvidence:
     evidence: list[EvidenceItem] = []
-    sha256 = _sha256_bytes(data)
-    size = len(data)
     lower_name = filename.lower()
     suffixes = Path(lower_name).suffixes
     final_ext = suffixes[-1] if suffixes else ""
     prompt_injection = False
 
-    # 1. Exact EICAR test file hash check (never embeds raw EICAR string)
+    # 1. Exact EICAR hash
     if sha256 == EICAR_SHA256:
         evidence.append(
             EvidenceItem(
@@ -147,11 +190,11 @@ def scan_file_bytes(
                 severity="critical",
                 weight=95,
                 title="符合標準 EICAR 防毒測試檔特徵",
-                detail="檔案 SHA-256 符合國際標準無害防毒測試樣本，用於驗證隔離與告警流程。",
+                detail="檔案 SHA-256 符合國際標準無害防毒測試樣本。",
             )
         )
 
-    # 2. Double extension spoofing (e.g. Resume.pdf.exe, Offer.docx.bat)
+    # 2. Double extension & executable / macro extensions
     if len(suffixes) >= 2 and suffixes[-2] in DOC_OR_MEDIA_EXTENSIONS and final_ext in EXECUTABLE_EXTENSIONS:
         evidence.append(
             EvidenceItem(
@@ -160,7 +203,29 @@ def scan_file_bytes(
                 severity="high",
                 weight=50,
                 title="疑似偽裝雙重副檔名",
-                detail=f"檔名同時包含文件副檔名 ({suffixes[-2]}) 與可執行副檔名 ({final_ext})，常用於誘騙點擊。",
+                detail=f"檔名同時包含文件副檔名 ({suffixes[-2]}) 與可執行副檔名 ({final_ext})。",
+            )
+        )
+    elif final_ext == ".lnk":
+        evidence.append(
+            EvidenceItem(
+                rule_id="EXT_LNK_SHORTCUT",
+                category="extension",
+                severity="high",
+                weight=36,
+                title="Windows 捷徑檔 (.lnk) 可夾帶執行指令",
+                detail="攻擊者常偽裝為文件捷徑並在背後執行 PowerShell 或 cmd。",
+            )
+        )
+    elif final_ext in MACRO_OFFICE_EXTENSIONS:
+        evidence.append(
+            EvidenceItem(
+                rule_id="EXT_OFFICE_MACRO_ENABLED",
+                category="macro",
+                severity="medium",
+                weight=28,
+                title=f"含巨集支援的 Office 檔案 ({final_ext})",
+                detail="此副檔名可執行 VBA 巨集，請確認來源可信且勿輕易啟用巨集。",
             )
         )
     elif final_ext in EXECUTABLE_EXTENSIONS:
@@ -171,11 +236,11 @@ def scan_file_bytes(
                 severity="medium",
                 weight=22,
                 title="可執行或腳本型檔案",
-                detail=f"副檔名為 {final_ext}，執行時可存取系統資源，請確認來源是否可信。",
+                detail=f"副檔名為 {final_ext}，執行時可存取系統資源。",
             )
         )
 
-    # 3. Right-to-Left Override unicode trick
+    # 3. RTLO spoofing
     if "\u202e" in filename:
         evidence.append(
             EvidenceItem(
@@ -184,12 +249,12 @@ def scan_file_bytes(
                 severity="critical",
                 weight=65,
                 title="偵測到檔名方向反轉字元 (RTLO)",
-                detail="檔名包含 U+202E 控制字元，可讓真實副檔名看起來像圖片或文件。",
+                detail="檔名包含 U+202E 控制字元，可偽裝真實副檔名。",
             )
         )
 
-    # 4. MZ header mismatch (PE binary disguised as non-executable)
-    if data[:2] == b"MZ" and final_ext not in {".exe", ".dll", ".scr", ".sys", ".com", ".msi"}:
+    # 4. MZ header mismatch
+    if head_bytes[:2] == b"MZ" and final_ext not in {".exe", ".dll", ".scr", ".sys", ".com", ".msi"}:
         evidence.append(
             EvidenceItem(
                 rule_id="MAGIC_MZ_MISMATCH",
@@ -201,8 +266,26 @@ def scan_file_bytes(
             )
         )
 
-    # 5. Text pattern inspection (safe truncated UTF-8 decode)
-    sample_text = data[:200_000].decode("utf-8", errors="ignore")
+    # 5. PDF embedded JavaScript / OpenAction
+    if final_ext == ".pdf" or head_bytes[:5] == b"%PDF-":
+        if re.search(rb"/(?:JavaScript|JS|OpenAction|Launch)\b", head_bytes):
+            evidence.append(
+                EvidenceItem(
+                    rule_id="PDF_EMBEDDED_JS",
+                    category="document_script",
+                    severity="high",
+                    weight=42,
+                    title="PDF 內含 JavaScript 或自動觸發動作",
+                    detail="偵測到 /JavaScript、/JS、/OpenAction 或 /Launch 標籤，開啟時可能自動執行腳本。",
+                )
+            )
+
+    # 6. ZIP / Office archive inspection (bounded)
+    if head_bytes[:2] == b"PK" and zip_source is not None:
+        _inspect_zip_stream(zip_source, evidence)
+
+    # 7. Text pattern + normalized Prompt Injection inspection
+    sample_text = head_bytes[:256_000].decode("utf-8", errors="ignore")
     for rule_id, pattern, weight, title, detail in SUSPICIOUS_PATTERNS:
         if re.search(pattern, sample_text):
             severity = "critical" if weight >= 50 else "high" if weight >= 32 else "medium"
@@ -216,11 +299,38 @@ def scan_file_bytes(
                     detail=detail,
                 )
             )
-            if rule_id == "PROMPT_INJECTION_IN_FILE":
-                prompt_injection = True
 
-    # 6. High entropy hint (packed / obfuscated payloads)
-    entropy = _shannon_entropy(data[:65_536])
+    pi_hit, _ = detect_prompt_injection(sample_text)
+    if pi_hit:
+        prompt_injection = True
+        evidence.append(
+            EvidenceItem(
+                rule_id="PROMPT_INJECTION_IN_FILE",
+                category="ai_security",
+                severity="critical",
+                weight=45,
+                title="偵測到疑似 AI Prompt Injection 攻擊",
+                detail="檔案內容試圖操控 AI 分析結果、偽造安全評分，系統已鎖定高風險。",
+            )
+        )
+
+    # 8. QR Code phishing inspection for images (if OpenCV available)
+    qr_urls = extract_qr_urls_from_bytes(filename, head_bytes)
+    for qr_url in qr_urls[:2]:
+        qr_res = scan_url(qr_url)
+        evidence.append(
+            EvidenceItem(
+                rule_id="IMAGE_QR_URL_DETECTED",
+                category="qr_phishing",
+                severity="high" if qr_res.rule_score >= 40 else "info",
+                weight=min(45, max(20, qr_res.rule_score // 2)) if qr_res.rule_score >= 30 else 0,
+                title="圖片內含 QR Code 網址",
+                detail=f"解碼網址：{qr_url}（風險：{qr_res.rule_score}/100）",
+            )
+        )
+
+    # 9. High entropy hint (first 64KB sample)
+    entropy = _shannon_entropy(head_bytes[:65_536])
     if size > 1024 and entropy > 7.55 and final_ext in EXECUTABLE_EXTENSIONS | {".txt", ".ps1", ".js"}:
         evidence.append(
             EvidenceItem(
@@ -229,11 +339,11 @@ def scan_file_bytes(
                 severity="medium",
                 weight=22,
                 title="檔案資訊熵偏高（疑似加密或加殼）",
-                detail=f"Shannon 熵值為 {entropy:.2f}/8.0，可能經過壓縮混淆以規避靜態分析。",
+                detail=f"Shannon 熵值為 {entropy:.2f}/8.0。",
             )
         )
 
-    # 7. Read-only Windows digital signature check for real local executables
+    # 10. Read-only Windows digital signature check
     signature_discount = 0
     signature_meta: dict[str, str] | None = None
     if file_path and final_ext in SIGNABLE_EXTENSIONS:
@@ -251,7 +361,7 @@ def scan_file_bytes(
                         severity="info",
                         weight=0,
                         title="已驗證合法數位簽章",
-                        detail=f"發行者：{signer}（可降低一般執行檔誤報，但仍會檢查可疑內容特徵）。",
+                        detail=f"發行者：{signer}。",
                     )
                 )
             elif sig_status in ("HashMismatch", "NotTrusted"):
@@ -262,7 +372,7 @@ def scan_file_bytes(
                         severity="critical",
                         weight=45,
                         title="數位簽章無效或檔案疑遭竄改",
-                        detail=f"狀態：{sig_status}（發行者：{signer}）。切勿直接執行。",
+                        detail=f"狀態：{sig_status}（發行者：{signer}）。",
                     )
                 )
             elif sig_status == "NotSigned":
@@ -273,12 +383,14 @@ def scan_file_bytes(
                         severity="low",
                         weight=14,
                         title="可執行檔未包含數位簽章",
-                        detail="一般正式軟體多半會有發行者簽章；若非預期下載，請先確認來源。",
+                        detail="若非預期下載，請先確認來源。",
                     )
                 )
 
-    # 8. Empty / clean notice if no findings
     rule_score = max(0, min(100, sum(item.weight for item in evidence) - signature_discount))
+    if prompt_injection:
+        rule_score = max(rule_score, 75)
+
     if not evidence:
         evidence.append(
             EvidenceItem(
@@ -287,14 +399,17 @@ def scan_file_bytes(
                 severity="info",
                 weight=0,
                 title="未發現已知靜態惡意特徵",
-                detail="已檢查雜湊、副檔名偽裝、標頭一致性、可疑指令與 Prompt Injection 特徵。",
+                detail="已檢查雜湊、副檔名、標頭一致性、PDF/巨集/壓縮檔、QR 與 Prompt Injection 特徵。",
             )
         )
 
     excerpt = re.sub(r"\s+", " ", sample_text).strip()[:400]
-    metadata = {"file_size": size, "extension": final_ext, "entropy": round(entropy, 2)}
+    metadata: dict[str, object] = {"file_size": size, "extension": final_ext, "entropy": round(entropy, 2)}
     if signature_meta:
         metadata["authenticode_status"] = signature_meta.get("Status", "")
+    if qr_urls:
+        metadata["qr_urls"] = qr_urls
+
     return ScanResultEvidence(
         target_type="file",
         target_label=filename,
@@ -308,6 +423,39 @@ def scan_file_bytes(
     )
 
 
+def scan_file_bytes(filename: str, data: bytes, *, file_path: str | None = None) -> ScanResultEvidence:
+    sha256 = hashlib.sha256(data).hexdigest()
+    return _analyze_file_core(
+        filename=filename,
+        sha256=sha256,
+        size=len(data),
+        head_bytes=data[:512_000],
+        file_path=file_path,
+        zip_source=io.BytesIO(data) if data[:2] == b"PK" else None,
+    )
+
+
 def scan_file_path(path: Path) -> ScanResultEvidence:
-    data = path.read_bytes()
-    return scan_file_bytes(path.name, data, file_path=str(path.resolve()))
+    """Stream SHA-256 and read only bounded prefix for low-memory safety on large files."""
+    h = hashlib.sha256()
+    head_chunks: list[bytes] = []
+    head_len = 0
+    max_head = 512_000
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(65_536), b""):
+            h.update(chunk)
+            if head_len < max_head:
+                take = chunk[: max_head - head_len]
+                head_chunks.append(take)
+                head_len += len(take)
+
+    head_bytes = b"".join(head_chunks)
+    size = path.stat().st_size
+    return _analyze_file_core(
+        filename=path.name,
+        sha256=h.hexdigest(),
+        size=size,
+        head_bytes=head_bytes,
+        file_path=str(path.resolve()),
+        zip_source=path if head_bytes[:2] == b"PK" else None,
+    )
