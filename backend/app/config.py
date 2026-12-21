@@ -20,14 +20,22 @@ for _directory in (DATA_DIR, QUARANTINE_DIR, UPLOADS_DIR, SAMPLES_DIR):
     _directory.mkdir(parents=True, exist_ok=True)
 
 
-def get_default_watch_dir() -> str:
+def get_default_watch_dirs() -> list[str]:
     configured = os.getenv("AEGIS_WATCH_DIR", "").strip()
     if configured:
-        return configured
-    downloads = Path.home() / "Downloads"
-    if downloads.exists():
-        return str(downloads)
-    return str(SAMPLES_DIR)
+        return [configured]
+    candidates: list[str] = []
+    for name in ("Downloads", "Desktop", "Documents"):
+        p = Path.home() / name
+        if p.exists():
+            candidates.append(str(p))
+    if not candidates:
+        candidates.append(str(SAMPLES_DIR))
+    return candidates
+
+
+def get_default_watch_dir() -> str:
+    return get_default_watch_dirs()[0]
 
 
 class Settings:
@@ -56,6 +64,7 @@ class Settings:
     UPLOAD_RATE_LIMIT: int = int(os.getenv("AEGIS_UPLOAD_RATE_LIMIT", "10"))
     UPLOAD_RATE_WINDOW_SECONDS: int = int(os.getenv("AEGIS_UPLOAD_RATE_WINDOW_SECONDS", "3600"))
     WATCH_DIR: str = get_default_watch_dir()
+    WATCH_DIRS: list[str] = get_default_watch_dirs()
 
     # Public cloud demo hardening (automatically enabled on Render or via AEGIS_PUBLIC_DEMO=true)
     IS_PUBLIC_DEMO: bool = (

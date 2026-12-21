@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import json
+import threading
+import time
 import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from app.db import get_conn, log_audit, utc_now_iso
+from app.db import get_conn, get_setting, log_audit, set_setting, utc_now_iso
 from app.schemas import (
     AuditLogEntry,
     EvidenceItem,
@@ -14,14 +17,49 @@ from app.schemas import (
     ExplanationVariants,
     ScanResultEvidence,
 )
-from app.services.brain import analyze_evidence, build_post_click_steps
+from app.services.brain import analyze_evidence, build_post_click_steps, summarize_script_behavior
 from app.services.memory import (
     build_memory_summary,
     compute_feedback_discount,
     find_similar_incidents,
 )
+from app.services.notifier import notify_threat
 from app.services.policy import apply_policy_gate
+from app.services.quarantine import quarantine_file
 from app.services.scanner.text_norm import redact_pii
+
+_auto_q_lock = threading.Lock()
+_auto_q_timestamps: list[float] = []
+AUTO_Q_WINDOW_SECONDS = 600.0
+AUTO_Q_BURST_LIMIT = 5
+
+
+def _is_inside_watched_folders(file_path: str | None) -> bool:
+    if not file_path:
+        return False
+    target = Path(file_path).resolve()
+    folders = get_setting("watch_folders", None) or []
+    if not folders:
+        single = get_setting("watch_dir", None)
+        folders = [single] if single else []
+    for folder in folders:
+        try:
+            root = Path(folder).resolve()
+            if root in target.parents or root == target.parent:
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def _can_auto_quarantine_now() -> bool:
+    now = time.monotonic()
+    with _auto_q_lock:
+        _auto_q_timestamps[:] = [t for t in _auto_q_timestamps if (now - t) < AUTO_Q_WINDOW_SECONDS]
+        if len(_auto_q_timestamps) >= AUTO_Q_BURST_LIMIT:
+            return False
+        _auto_q_timestamps.append(now)
+        return True
 
 
 def row_to_incident(row: Any, quarantine_item_id: str | None = None) -> IncidentResponse:
@@ -70,11 +108,20 @@ def row_to_incident(row: Any, quarantine_item_id: str | None = None) -> Incident
         can_quarantine=can_quarantine,
         quarantine_unavailable=bool(file_action_eligible and not can_quarantine),
         explanations=ExplanationVariants(**explanations_raw) if explanations_raw else ExplanationVariants(),
+        script_summary=row["script_summary"] if "script_summary" in row.keys() and row["script_summary"] else "",
+        source_url=row["source_url"] if "source_url" in row.keys() and row["source_url"] else "",
+        auto_quarantined=bool(row["auto_quarantined"]) if "auto_quarantined" in row.keys() else False,
+        undo_expires_at=row["undo_expires_at"] if "undo_expires_at" in row.keys() and row["undo_expires_at"] else "",
     )
 
 
-def run_incident_pipeline(scan: ScanResultEvidence, *, source: str) -> IncidentResponse:
-    """DETECT -> ANALYZE -> DECIDE -> RECORD (never auto-deletes files)."""
+def run_incident_pipeline(
+    scan: ScanResultEvidence,
+    *,
+    source: str,
+    source_url: str = "",
+) -> IncidentResponse:
+    """DETECT -> ANALYZE -> DECIDE -> RESPOND (3-level policy; AI never executes directly)."""
     memories = find_similar_incidents(scan.target_type, scan.sha256)
     memory_summary = build_memory_summary(memories)
     host_or_sender = str(scan.metadata.get("host") or scan.metadata.get("sender_domain") or scan.metadata.get("sender") or "")
@@ -90,11 +137,14 @@ def run_incident_pipeline(scan: ScanResultEvidence, *, source: str) -> IncidentR
         feedback_discount=raw_discount,
     )
     post_click = build_post_click_steps(scan.target_type, final_score)
+    script_summary = summarize_script_behavior(scan.target_label, scan.excerpt) if scan.target_type == "file" else ""
 
     incident_id = str(uuid.uuid4())
     now = utc_now_iso()
     stored_metadata = dict(scan.metadata)
     stored_metadata["redacted_excerpt"] = redact_pii(scan.excerpt[:600])[0]
+    if source_url:
+        stored_metadata["source_url"] = source_url
 
     with get_conn() as conn:
         conn.execute(
@@ -104,9 +154,9 @@ def run_incident_pipeline(scan: ScanResultEvidence, *, source: str) -> IncidentR
                 rule_score, final_score, risk_level, prompt_injection,
                 evidence_json, ai_summary, ai_impact, threat_reasons_json, semantic_evidence_json, metadata_json,
                 action_steps_json, post_click_steps_json, explanations_json, suggested_action, ai_provider,
-                ai_confidence, pii_redacted_count, feedback_adjustment,
+                ai_confidence, pii_redacted_count, feedback_adjustment, script_summary, source_url,
                 status, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)
             """,
             (
                 incident_id,
@@ -133,6 +183,8 @@ def run_incident_pipeline(scan: ScanResultEvidence, *, source: str) -> IncidentR
                 analysis.confidence,
                 pii_redacted_count,
                 applied_discount,
+                script_summary,
+                source_url,
                 now,
                 now,
             ),
@@ -163,9 +215,59 @@ def run_incident_pipeline(scan: ScanResultEvidence, *, source: str) -> IncidentR
             },
         )
         conn.commit()
-        row = conn.execute("SELECT * FROM incidents WHERE id = ?", (incident_id,)).fetchone()
 
-    return row_to_incident(row)
+    # 3-level Response Policy: observe | notify (default) | auto
+    response_mode = str(get_setting("response_mode", "notify"))
+    if (
+        response_mode == "auto"
+        and risk_level == "critical"
+        and scan.rule_score >= 85
+        and scan.target_type == "file"
+        and scan.target_path
+        and _is_inside_watched_folders(scan.target_path)
+    ):
+        if _can_auto_quarantine_now():
+            try:
+                quarantine_file(incident_id, scan.target_path, actor="policy_auto")
+                undo_until = (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()
+                with get_conn() as conn:
+                    conn.execute(
+                        "UPDATE incidents SET auto_quarantined = 1, undo_expires_at = ?, updated_at = ? WHERE id = ?",
+                        (undo_until, utc_now_iso(), incident_id),
+                    )
+                    conn.commit()
+                notify_threat(
+                    "AEGIS AI 已自動隔離嚴重威脅（10 分鐘內可復原）",
+                    f"{scan.target_label}（規則分數 {scan.rule_score}/100）已移入可逆隔離區。",
+                    risk_level="critical",
+                    dedupe_key=scan.sha256 or scan.target_label,
+                )
+            except Exception:
+                pass
+        else:
+            # Burst circuit breaker: revert auto mode to notify so mass quarantine cannot happen
+            set_setting("response_mode", "notify")
+            notify_threat(
+                "AEGIS AI 已暫停自動隔離",
+                "短時間內偵測到大量隔離事件，已自動切回「提醒確認模式」以保護您的檔案。",
+                risk_level="critical",
+                dedupe_key="auto_quarantine_burst_pause",
+            )
+    elif response_mode in ("notify", "auto") and risk_level in ("medium", "high", "critical"):
+        notify_threat(
+            f"AEGIS AI 偵測到 {risk_level.upper()} 風險",
+            f"{scan.target_label}（風險 {final_score}/100）",
+            risk_level=risk_level,
+            dedupe_key=host_or_sender or scan.sha256 or scan.target_label,
+        )
+
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM incidents WHERE id = ?", (incident_id,)).fetchone()
+        q_row = conn.execute(
+            "SELECT id FROM quarantine_items WHERE incident_id = ? AND status = 'quarantined' ORDER BY quarantined_at DESC LIMIT 1",
+            (incident_id,),
+        ).fetchone()
+    return row_to_incident(row, quarantine_item_id=q_row["id"] if q_row else None)
 
 
 def get_incident_by_id(incident_id: str) -> IncidentDetailResponse | None:

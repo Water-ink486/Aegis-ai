@@ -366,4 +366,120 @@
       if (resp?.status) applyStatus(resp.status);
     }
   );
+
+  // --- Password-field structural collector (never reads typed values!) ---
+  let lastStructureKey = "";
+  function inspectPageStructure() {
+    const pwFields = document.querySelectorAll('input[type="password"]');
+    if (!pwFields.length) return;
+    const key = `${location.href}#${pwFields.length}`;
+    if (key === lastStructureKey) return;
+    lastStructureKey = key;
+
+    const actionHosts = [];
+    document.querySelectorAll("form").forEach((form) => {
+      const act = form.getAttribute("action");
+      if (act && act.startsWith("http")) {
+        try {
+          actionHosts.push(new URL(act).hostname);
+        } catch {}
+      }
+    });
+    const bodySnippet = (document.body?.innerText || "").slice(0, 1200);
+    const hasUrgency = /urgent|suspended|24\s*hours|立即|停用|驗證/i.test(bodySnippet);
+
+    chrome.runtime.sendMessage(
+      {
+        type: "AEGIS_PAGE_STRUCTURE",
+        payload: {
+          url: location.href,
+          host: location.hostname,
+          title: document.title || "",
+          password_count: pwFields.length,
+          form_action_hosts: actionHosts.slice(0, 5),
+          has_urgency_text: hasUrgency,
+        },
+      },
+      (resp) => {
+        if (resp?.ok && resp.data?.flagged) {
+          applyStatus({
+            url: location.href,
+            host: resp.data.host || location.hostname,
+            score: resp.data.score,
+            risk_level: resp.data.risk_level,
+            summary: resp.data.summary,
+            incident_id: resp.data.incident_id,
+            reasons: ["密碼表單結構異常"],
+          });
+        }
+      }
+    );
+  }
+
+  // --- Gmail / Outlook Webmail automatic email scanner ---
+  let lastMailSig = "";
+  function inspectWebmail() {
+    const h = location.hostname.toLowerCase();
+    const isGmail = h.includes("mail.google.com");
+    const isOutlook = h.includes("outlook.live.com") || h.includes("outlook.office.com");
+    if (!isGmail && !isOutlook) return;
+
+    let subject = "";
+    let sender = "";
+    let bodyText = "";
+
+    if (isGmail) {
+      const subjEl = document.querySelector("h2.hP");
+      const senderEl = document.querySelector(".gD");
+      const bodyEl = document.querySelector(".a3s.aiL");
+      subject = subjEl?.textContent?.trim() || "";
+      sender = senderEl?.getAttribute("email") || senderEl?.textContent?.trim() || "";
+      bodyText = bodyEl?.innerText?.trim() || "";
+    } else if (isOutlook) {
+      const bodyEl = document.querySelector('[role="document"], [aria-label*="Message body"]');
+      const subjEl = document.querySelector('[role="heading"][aria-level="2"]');
+      subject = subjEl?.textContent?.trim() || document.title || "";
+      bodyText = bodyEl?.innerText?.trim() || "";
+    }
+
+    if (!bodyText || bodyText.length < 20) return;
+    const sig = `${subject.slice(0, 40)}|${bodyText.slice(0, 80)}`;
+    if (sig === lastMailSig) return;
+    lastMailSig = sig;
+
+    chrome.runtime.sendMessage(
+      {
+        type: "AEGIS_WEBMAIL_SCAN",
+        payload: { subject, sender, body: bodyText.slice(0, 6000) },
+      },
+      (resp) => {
+        const inc = resp?.incident;
+        if (inc && inc.final_score >= 40) {
+          applyStatus({
+            url: location.href,
+            host: `Webmail: ${inc.target_label.slice(0, 40)}`,
+            score: inc.final_score,
+            risk_level: inc.risk_level,
+            summary: inc.ai_summary,
+            incident_id: inc.id,
+            reasons: inc.threat_reasons || [],
+          });
+        }
+      }
+    );
+  }
+
+  let obsTimer = null;
+  const observer = new MutationObserver(() => {
+    if (obsTimer) clearTimeout(obsTimer);
+    obsTimer = setTimeout(() => {
+      inspectPageStructure();
+      inspectWebmail();
+    }, 900);
+  });
+  if (document.body) {
+    observer.observe(document.body, { childList: true, subtree: true });
+    inspectPageStructure();
+    inspectWebmail();
+  }
 })();

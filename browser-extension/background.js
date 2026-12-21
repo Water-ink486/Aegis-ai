@@ -143,6 +143,39 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   chrome.storage.session.remove(`tab_${tabId}`).catch(() => {});
 });
 
+// Automatic browser download scanner (links local downloaded file + source URL)
+chrome.downloads.onChanged.addListener((delta) => {
+  if (delta.state?.current !== "complete") return;
+  chrome.downloads.search({ id: delta.id }, async (items) => {
+    const item = items && items[0];
+    if (!item || !item.filename) return;
+    try {
+      const res = await fetch(`${API_BASE}/api/guard/download`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          filename: item.filename.split(/[\\/]/).pop() || item.filename,
+          file_path: item.filename,
+          url: item.finalUrl || item.url || "",
+          referrer: item.referrer || "",
+        }),
+      });
+      if (!res.ok) return;
+      const inc = await res.json();
+      if (inc.risk_level === "medium" || inc.risk_level === "high" || inc.risk_level === "critical") {
+        chrome.notifications.create({
+          type: "basic",
+          iconUrl: "icon128.png",
+          title: `AEGIS 下載警示：${inc.risk_level.toUpperCase()} (${inc.final_score}/100)`,
+          message: `${inc.target_label}${inc.auto_quarantined ? " — 已自動隔離（10分鐘內可復原）" : ""}`,
+        });
+      }
+    } catch {
+      // Backend offline
+    }
+  });
+});
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.type === "AEGIS_GET_PAGE_STATUS") {
     const tabId = sender.tab?.id;
@@ -191,6 +224,42 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const tabId = sender.tab?.id;
         const fresh = tabId && msg.url ? await checkTabUrl(tabId, msg.url, true) : null;
         sendResponse({ ok: true, status: fresh });
+      } catch {
+        sendResponse({ ok: false });
+      }
+    })();
+    return true;
+  }
+
+  if (msg?.type === "AEGIS_PAGE_STRUCTURE") {
+    (async () => {
+      try {
+        const res = await fetch(`${API_BASE}/api/guard/page-structure`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(msg.payload),
+        });
+        if (!res.ok) throw new Error();
+        const data = await res.json();
+        sendResponse({ ok: true, data });
+      } catch {
+        sendResponse({ ok: false });
+      }
+    })();
+    return true;
+  }
+
+  if (msg?.type === "AEGIS_WEBMAIL_SCAN") {
+    (async () => {
+      try {
+        const res = await fetch(`${API_BASE}/api/scan/email`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(msg.payload),
+        });
+        if (!res.ok) throw new Error();
+        const inc = await res.json();
+        sendResponse({ ok: true, incident: inc });
       } catch {
         sendResponse({ ok: false });
       }

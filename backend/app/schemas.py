@@ -75,6 +75,11 @@ class IncidentResponse(BaseModel):
     pii_redacted_count: int = 0
     feedback_adjustment: int = 0
     post_click_steps: list[str] = Field(default_factory=list)
+    explanations: dict[str, Any] = Field(default_factory=dict)
+    script_summary: str = ""
+    source_url: str = ""
+    auto_quarantined: bool = False
+    undo_expires_at: str = ""
     status: IncidentStatus
     user_feedback: str | None
     created_at: str
@@ -238,5 +243,11 @@ class DashboardResponse(BaseModel):
 
 class SettingsUpdateRequest(BaseModel):
     watch_dir: str | None = None
+    watch_folders: list[str] | None = None
     allowlisted_domains: list[str] | None = None
     auto_scan_downloads: bool | None = None
+    cloud_ai_consent: bool | None = None
+    response_mode: Literal["observe", "notify", "auto"] | None = None
+    notify_high_risk_only: bool | None = None
+    clipboard_monitor_enabled: bool | None = None
+    usb_monitor_enabled: bool | None = None

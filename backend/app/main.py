@@ -9,9 +9,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api import dashboard, guard, incidents, monitor, quarantine, scan, settings as settings_api
+from app.api import dashboard, guard, incidents, monitor, quarantine, review, scan, settings as settings_api
 from app.config import settings
 from app.db import get_setting, init_db
+from app.services.input_monitors import optional_input_monitor
 from app.services.watcher import watcher_manager
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -21,20 +22,28 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 async def lifespan(app: FastAPI):
     init_db()
     watcher_manager.attach_loop(asyncio.get_running_loop())
+    saved_watch_folders = get_setting("watch_folders")
     saved_watch_dir = get_setting("watch_dir")
-    if saved_watch_dir:
+    if saved_watch_folders:
+        try:
+            watcher_manager.set_watch_dirs(saved_watch_folders)
+        except Exception:
+            pass
+    elif saved_watch_dir:
         try:
             watcher_manager.set_watch_dir(saved_watch_dir)
         except Exception:
             pass
-    # Auto-start Download Guard by default so downloaded files are automatically scanned
+    # Auto-start Download/Folder Guard by default
     auto_watch = get_setting("auto_scan_downloads", True)
     if auto_watch:
         try:
             watcher_manager.start()
         except Exception:
             pass
+    optional_input_monitor.start()
     yield
+    optional_input_monitor.stop()
     watcher_manager.stop()
 
 
@@ -56,6 +65,7 @@ app.add_middleware(
 
 app.include_router(dashboard.router)
 app.include_router(guard.router)
+app.include_router(review.router)
 app.include_router(scan.router)
 app.include_router(incidents.router)
 app.include_router(quarantine.router)

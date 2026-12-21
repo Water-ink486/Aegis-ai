@@ -1,17 +1,20 @@
 from __future__ import annotations
 
+from pathlib import Path
 import threading
 import time
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Header, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.config import settings
 from app.db import get_setting, set_setting
+from app.schemas import EvidenceItem, ScanResultEvidence
 from app.services.incident_service import run_incident_pipeline
 from app.services.notifier import notify_threat
 from app.services.policy import score_to_risk_level
+from app.services.scanner.file_scanner import scan_file_path
 from app.services.scanner.url_scanner import scan_url
 from app.services.watcher import watcher_manager
 
@@ -25,6 +28,22 @@ _blocked_count = 0
 
 class GuardUrlRequest(BaseModel):
     url: str
+
+
+class GuardDownloadRequest(BaseModel):
+    filename: str
+    file_path: str = ""
+    url: str = ""
+    referrer: str = ""
+
+
+class GuardPageStructureRequest(BaseModel):
+    url: str
+    host: str = ""
+    title: str = ""
+    password_count: int = 0
+    form_action_hosts: list[str] = Field(default_factory=list)
+    has_urgency_text: bool = False
 
 
 class TrustDomainRequest(BaseModel):
@@ -154,3 +173,152 @@ def trust_domain(
     updated = sorted(current)
     set_setting("allowlisted_domains", updated)
     return {"ok": True, "domain": raw, "allowlisted_domains": updated}
+
+
+@router.post("/download")
+def guard_completed_download(payload: GuardDownloadRequest) -> dict:
+    """Called by browser extension chrome.downloads.onChanged when a download completes."""
+    allowlist = get_setting("allowlisted_domains", [])
+    source_url = (payload.url or payload.referrer or "").strip()
+    url_evidence: list[EvidenceItem] = []
+    url_score = 0
+    if source_url and not _is_internal_url(source_url):
+        url_scan = scan_url(source_url, allowlisted_domains=allowlist)
+        url_score = url_scan.rule_score
+        if url_score >= 25:
+            url_evidence.append(
+                EvidenceItem(
+                    rule_id="DOWNLOAD_SOURCE_URL_RISK",
+                    category="download_source",
+                    severity="high" if url_score >= 60 else "medium",
+                    weight=min(40, max(18, url_score // 2)),
+                    title="下載來源網址存在風險特徵",
+                    detail=f"來源：{source_url[:120]}（網址風險 {url_score}/100）",
+                )
+            )
+
+    target_path = Path(payload.file_path).expanduser().resolve() if payload.file_path else None
+    if target_path and target_path.exists() and target_path.is_file() and target_path.stat().st_size <= settings.MAX_UPLOAD_BYTES:
+        file_scan = scan_file_path(target_path)
+        combined_ev = file_scan.evidence + url_evidence
+        combined_score = min(100, file_scan.rule_score + sum(e.weight for e in url_evidence))
+        merged = ScanResultEvidence(
+            target_type="file",
+            target_label=file_scan.target_label,
+            target_path=file_scan.target_path,
+            sha256=file_scan.sha256,
+            rule_score=combined_score,
+            prompt_injection=file_scan.prompt_injection,
+            evidence=combined_ev,
+            excerpt=file_scan.excerpt,
+            metadata={**file_scan.metadata, "source_url": source_url},
+        )
+    else:
+        merged = ScanResultEvidence(
+            target_type="file",
+            target_label=payload.filename,
+            target_path=payload.file_path or None,
+            rule_score=url_score,
+            prompt_injection=False,
+            evidence=url_evidence or [
+                EvidenceItem(
+                    rule_id="DOWNLOAD_COMPLETED_OK",
+                    category="download",
+                    severity="info",
+                    weight=0,
+                    title="瀏覽器下載已完成並通過來源檢查",
+                    detail=f"檔案：{payload.filename}",
+                )
+            ],
+            metadata={"source_url": source_url},
+        )
+
+    inc = run_incident_pipeline(merged, source="browser_download", source_url=source_url)
+    watcher_manager.broadcast_incident(inc.model_dump())
+    return inc.model_dump()
+
+
+@router.post("/page-structure")
+def guard_page_structure(payload: GuardPageStructureRequest) -> dict:
+    """Analyze webpage structure when password fields exist (never collects actual typed passwords)."""
+    if payload.password_count <= 0 or _is_internal_url(payload.url):
+        return {"flagged": False, "score": 0}
+
+    allowlist = get_setting("allowlisted_domains", [])
+    url_scan = scan_url(payload.url, allowlisted_domains=allowlist)
+    host = (payload.host or str(url_scan.metadata.get("host") or "")).lower()
+    if any(e.rule_id == "URL_ALLOWLISTED" for e in url_scan.evidence):
+        return {"flagged": False, "score": 0, "allowlisted": True}
+
+    evidence = list(url_scan.evidence)
+    if payload.url.lower().startswith("http://"):
+        evidence.append(
+            EvidenceItem(
+                rule_id="PAGE_PASSWORD_OVER_HTTP",
+                category="page_structure",
+                severity="critical",
+                weight=55,
+                title="未加密 HTTP 頁面包含密碼輸入欄",
+                detail="在此輸入密碼可能遭網路監聽竊取，請立即離開。",
+            )
+        )
+
+    cross_hosts = [
+        h.lower() for h in payload.form_action_hosts
+        if h and h.lower() != host and not h.lower().endswith("." + host)
+    ]
+    if cross_hosts:
+        evidence.append(
+            EvidenceItem(
+                rule_id="PAGE_CROSS_ORIGIN_FORM",
+                category="page_structure",
+                severity="high",
+                weight=40,
+                title="登入表單將密碼送往不同網域",
+                detail=f"目前頁面為 {host}，但表單提交目的地為 {', '.join(cross_hosts[:3])}。",
+            )
+        )
+
+    if payload.has_urgency_text:
+        evidence.append(
+            EvidenceItem(
+                rule_id="PAGE_LOGIN_URGENCY",
+                category="page_structure",
+                severity="medium",
+                weight=20,
+                title="登入頁面出現催促或帳號停權字眼",
+                detail="結合密碼輸入欄與倒數／停權提示為常見釣魚頁面結構。",
+            )
+        )
+
+    score = min(100, sum(e.weight for e in evidence))
+    if score < 40:
+        return {"flagged": False, "score": score}
+
+    scan = ScanResultEvidence(
+        target_type="url",
+        target_label=payload.url,
+        sha256=url_scan.sha256,
+        rule_score=score,
+        prompt_injection=False,
+        evidence=evidence,
+        excerpt=f"Title: {payload.title[:120]} | Password fields: {payload.password_count}",
+        metadata={
+            "host": host,
+            "page_structure": {
+                "password_count": payload.password_count,
+                "form_action_hosts": payload.form_action_hosts[:5],
+                "has_urgency_text": payload.has_urgency_text,
+            },
+        },
+    )
+    inc = run_incident_pipeline(scan, source="page_structure")
+    watcher_manager.broadcast_incident(inc.model_dump())
+    return {
+        "flagged": True,
+        "score": inc.final_score,
+        "risk_level": inc.risk_level,
+        "summary": inc.ai_summary,
+        "incident_id": inc.id,
+        "host": host,
+    }

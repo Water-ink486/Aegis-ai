@@ -188,34 +188,72 @@
 
     <!-- Settings Modal -->
     <div id="settingsModal" class="modal-backdrop hidden">
-      <div class="modal-card stack-md">
+      <div class="modal-card stack-md" style="max-width:560px;max-height:88vh;overflow-y:auto">
         <div class="row-between">
-          <strong style="font-size:15px;color:var(--text-strong)" data-i18n="set_title">防護設定</strong>
+          <strong style="font-size:15px;color:var(--text-strong)" data-i18n="set_title">防護與隱私設定</strong>
           <button class="icon-btn" id="closeSettingsBtn">✕</button>
         </div>
         <div id="settingsMessage" class="alert alert-ok hidden"></div>
-        <div>
-          <label class="label-sm" data-i18n="set_watch_dir">即時監控資料夾</label>
-          <input id="settingWatchDir" class="input mono mt-xs" />
+
+        <div class="mini-box stack-xs">
+          <div class="label-sm" data-i18n="set_folders">監控資料夾（遞迴監控；Temp 僅掃新建執行檔與壓縮檔）</div>
+          <div id="watchFolderChecks" class="row gap-sm wrap mt-xs"></div>
         </div>
+
+        <div class="mini-box stack-xs">
+          <div class="label-sm" data-i18n="set_response_mode">自動回應等級</div>
+          <select id="settingResponseMode" class="select full">
+            <option value="observe">觀察（僅記錄）</option>
+            <option value="notify">提醒（預設 — 通知並給建議，由人確認）</option>
+            <option value="auto">自動（僅規則確定的嚴重檔案自動隔離，10分鐘內可復原）</option>
+          </select>
+          <label class="row gap-xs mt-xs" style="font-size:12px;cursor:pointer">
+            <input type="checkbox" id="settingHighRiskOnly" />
+            <span>專注模式：僅在 High / Critical 風險時跳桌面通知</span>
+          </label>
+        </div>
+
+        <div class="mini-box stack-xs">
+          <div class="row-between">
+            <span class="label-sm" data-i18n="set_ai_engine">雲端 AI 分析總開關（一次同意）</span>
+            <code id="aiProviderBadge">rule_fallback</code>
+          </div>
+          <label class="row gap-xs mt-xs" style="font-size:12px;cursor:pointer">
+            <input type="checkbox" id="settingCloudAiConsent" />
+            <span>我同意將「經 PII 遮罩的摘要、網域與頁面結構」送往雲端 AI 分析（關閉則全走本機規則）</span>
+          </label>
+          <button class="btn btn-ghost full mt-xs" id="testAiBtn" data-i18n="btn_test_ai">測試 AI 連線</button>
+          <div id="aiTestResult" class="alert hidden mt-xs"></div>
+        </div>
+
+        <div class="mini-box stack-xs">
+          <div class="label-sm">進階輸入監控（預設關閉，需明確授權）</div>
+          <label class="row gap-xs" style="font-size:12px;cursor:pointer">
+            <input type="checkbox" id="settingClipboardMonitor" />
+            <span>剪貼簿防護（偵測複製的可疑指令與短網址）</span>
+          </label>
+          <label class="row gap-xs" style="font-size:12px;cursor:pointer">
+            <input type="checkbox" id="settingUsbMonitor" />
+            <span>USB 隨身碟自動掃描（插入時掃描根目錄執行檔）</span>
+          </label>
+          <label class="row gap-xs" style="font-size:12px;cursor:pointer">
+            <input type="checkbox" id="settingAutostart" />
+            <span>Windows 開機自動在系統匣背景啟動（需您同意才寫入啟動項）</span>
+          </label>
+        </div>
+
         <div>
           <label class="label-sm" data-i18n="set_allowlist">信任網域白名單（每行一個）</label>
           <textarea id="settingAllowlist" class="input mono mt-xs" rows="3" placeholder="github.com"></textarea>
         </div>
-        <div class="mini-box">
-          <div class="row-between">
-            <span class="label-sm" data-i18n="set_ai_engine">AI 引擎</span>
-            <code id="aiProviderBadge">rule_fallback</code>
-          </div>
-          <button class="btn btn-ghost full mt-sm" id="testAiBtn" data-i18n="btn_test_ai">測試 AI 連線</button>
-          <div id="aiTestResult" class="alert hidden mt-sm"></div>
-        </div>
+
         <div class="mini-box">
           <div class="label-sm" data-i18n="set_ext_title">瀏覽器網頁防護（Chrome / Edge）</div>
           <div class="list-sub mt-xs" data-i18n="set_ext_desc">
             前往 <code>edge://extensions</code> 或 <code>chrome://extensions</code> → 開啟「開發人員模式」→「載入未封裝項目」，選擇 <code>browser-extension</code> 資料夾。
           </div>
         </div>
+
         <div class="row gap-sm" style="justify-content:flex-end">
           <button class="btn btn-primary" id="saveSettingsBtn" data-i18n="btn_save">儲存設定</button>
         </div>

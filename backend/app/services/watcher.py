@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -11,11 +12,14 @@ from watchdog.observers import Observer
 
 from app.config import QUARANTINE_DIR, settings
 from app.services.incident_service import run_incident_pipeline
-from app.services.notifier import notify_threat
 from app.services.scanner.file_scanner import scan_file_path
 
 IGNORED_SUFFIXES = {
     ".tmp", ".part", ".crdownload", ".opdownload", ".download", ".quarantined",
+}
+TEMP_EXECUTABLE_AND_ARCHIVE_EXTS = {
+    ".exe", ".dll", ".msi", ".bat", ".cmd", ".ps1", ".js", ".jse",
+    ".vbs", ".vbe", ".hta", ".lnk", ".scr", ".zip", ".rar", ".7z",
 }
 
 
@@ -38,24 +42,33 @@ def _wait_until_stable(path: Path, retries: int = 6, interval: float = 0.25) -> 
 
 
 class _DownloadEventHandler(FileSystemEventHandler):
-    def __init__(self, on_event):
+    def __init__(self, on_event, temp_root: Path):
         super().__init__()
         self._on_event = on_event
+        self._temp_root = temp_root
         self._recent: dict[str, float] = {}
         self._lock = threading.Lock()
 
     def _should_handle(self, path: Path) -> bool:
         if not path.exists() or not path.is_file():
             return False
-        if path.suffix.lower() in IGNORED_SUFFIXES:
+        suffix = path.suffix.lower()
+        if suffix in IGNORED_SUFFIXES:
             return False
         if path.name.startswith("~$") or path.name.startswith("."):
             return False
+        resolved = path.resolve()
         vault_root = QUARANTINE_DIR.resolve()
-        if vault_root in path.resolve().parents:
+        if vault_root in resolved.parents:
             return False
+
+        # Performance rule: inside Temp, only scan newly created executables and archives
+        if self._temp_root in resolved.parents or self._temp_root == resolved.parent:
+            if suffix not in TEMP_EXECUTABLE_AND_ARCHIVE_EXTS:
+                return False
+
         now = time.monotonic()
-        key = str(path.resolve())
+        key = str(resolved)
         with self._lock:
             last = self._recent.get(key)
             if last is not None and (now - last) < 4.0:
@@ -73,11 +86,6 @@ class _DownloadEventHandler(FileSystemEventHandler):
             scan = scan_file_path(path)
             incident = run_incident_pipeline(scan, source="watchdog")
             self._on_event(incident.model_dump())
-            if incident.risk_level in ("medium", "high", "critical"):
-                notify_threat(
-                    f"AEGIS AI 偵測到{incident.risk_level.upper()}風險下載",
-                    f"{incident.target_label}（風險 {incident.final_score}/100）— 請開啟控制台確認處理。",
-                )
         except Exception:
             pass
 
@@ -93,7 +101,7 @@ class _DownloadEventHandler(FileSystemEventHandler):
 class FolderWatcherManager:
     def __init__(self) -> None:
         self._observer: Observer | None = None
-        self._watch_dir: str = settings.WATCH_DIR
+        self._watch_dirs: list[str] = list(settings.WATCH_DIRS)
         self._loop: asyncio.AbstractEventLoop | None = None
         self._subscribers: set[asyncio.Queue[dict[str, Any]]] = set()
         self._lock = threading.Lock()
@@ -107,15 +115,31 @@ class FolderWatcherManager:
 
     @property
     def watch_dir(self) -> str:
-        return self._watch_dir
+        return self._watch_dirs[0] if self._watch_dirs else settings.WATCH_DIR
+
+    @property
+    def watch_dirs(self) -> list[str]:
+        return list(self._watch_dirs)
 
     def set_watch_dir(self, path_str: str) -> None:
-        target = Path(path_str).expanduser().resolve()
-        target.mkdir(parents=True, exist_ok=True)
+        self.set_watch_dirs([path_str])
+
+    def set_watch_dirs(self, paths: list[str]) -> None:
+        cleaned: list[str] = []
+        for p in paths:
+            s = p.strip()
+            if not s:
+                continue
+            target = Path(s).expanduser().resolve()
+            target.mkdir(parents=True, exist_ok=True)
+            if str(target) not in cleaned:
+                cleaned.append(str(target))
+        if not cleaned:
+            return
         was_running = self.is_running
         if was_running:
             self.stop()
-        self._watch_dir = str(target)
+        self._watch_dirs = cleaned
         if was_running:
             self.start()
 
@@ -149,11 +173,13 @@ class FolderWatcherManager:
     def start(self) -> bool:
         if self.is_running:
             return True
-        target = Path(self._watch_dir)
-        target.mkdir(parents=True, exist_ok=True)
-        handler = _DownloadEventHandler(self.broadcast_incident)
+        temp_root = Path(tempfile.gettempdir()).resolve()
+        handler = _DownloadEventHandler(self.broadcast_incident, temp_root=temp_root)
         observer = Observer()
-        observer.schedule(handler, str(target), recursive=False)
+        for folder in self._watch_dirs:
+            target = Path(folder)
+            target.mkdir(parents=True, exist_ok=True)
+            observer.schedule(handler, str(target), recursive=True)
         observer.daemon = True
         observer.start()
         self._observer = observer

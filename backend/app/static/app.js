@@ -277,9 +277,11 @@ function animateNumber(el, target, duration = 550) {
 
 /* ---------- OVERVIEW ---------- */
 async function loadDashboard(refresh = false) {
-  const [data, guard] = await Promise.all([
+  const [data, guard, daily, cfg] = await Promise.all([
     api(refresh ? "/api/dashboard/refresh" : "/api/dashboard", refresh ? { method: "POST" } : {}),
     api("/api/guard/status").catch(() => ({ checked_urls: 0, blocked_urls: 0 })),
+    api("/api/review/daily").catch(() => ({ files_today: 0, urls_today: 0, threats_today: 0, summary: "", pending_suggestions: [] })),
+    api("/api/settings").catch(() => ({ watch_folders: [], cloud_ai_consent: false, response_mode: "notify" })),
   ]);
   state.publicDemoMode = Boolean(data.public_demo_mode);
   const resetBtn = $("#resetDemoBtn");
@@ -380,6 +382,39 @@ async function loadDashboard(refresh = false) {
       </div>
     </div>
 
+    <div class="card anim-rise d3">
+      <div class="row-between wrap">
+        <div>
+          <div class="card-title">${state.lang === "zh" ? "今日防護面板 & 隱私總覽" : "Today's Protection & Privacy Overview"}</div>
+          <div class="list-sub mt-xs">${esc(daily.summary || "")}</div>
+        </div>
+        <button class="btn btn-ghost" id="dashPrivacyBtn">${state.lang === "zh" ? "管理隱私與自動化" : "Privacy & Automation"}</button>
+      </div>
+      <div class="row gap-sm wrap mt-sm">
+        <span class="badge st-open">${state.lang === "zh" ? "今日檔案" : "Files today"}: ${daily.files_today || 0}</span>
+        <span class="badge st-open">${state.lang === "zh" ? "今日網址" : "URLs today"}: ${daily.urls_today || 0}</span>
+        <span class="badge ${daily.threats_today ? "risk-high" : "risk-safe"}">${state.lang === "zh" ? "今日攔截/風險" : "Threats today"}: ${daily.threats_today || 0}</span>
+        <span class="badge st-restored">${state.lang === "zh" ? "回應模式" : "Mode"}: ${esc(cfg.response_mode || "notify")}</span>
+        <span class="badge ${cfg.cloud_ai_consent ? "risk-low" : "st-dismissed"}">${state.lang === "zh" ? (cfg.cloud_ai_consent ? "雲端 AI: 已同意 (PII 遮罩)" : "雲端 AI: 關閉 (純本機)") : (cfg.cloud_ai_consent ? "Cloud AI: ON (PII Redacted)" : "Cloud AI: OFF (Local)")}</span>
+      </div>
+      <div class="list-sub mono mt-xs">${state.lang === "zh" ? "目前監控資料夾：" : "Monitored folders: "}${esc((cfg.watch_folders || [data.watch_dir]).join(" · "))}</div>
+      ${(daily.pending_suggestions || []).length ? `
+      <div class="mt-md stack-xs">
+        <div class="label-sm">${state.lang === "zh" ? "待審建議（需您親自核准，不會自動套用）" : "Pending Suggestions (Human approval required)"}</div>
+        ${daily.pending_suggestions.map((s) => `
+          <div class="ev-row row-between wrap">
+            <div style="min-width:0;flex:1">
+              <strong style="font-size:12px">${esc(s.target_value)}</strong>
+              <div class="list-sub">${esc(s.reason)}</div>
+            </div>
+            <div class="row gap-xs">
+              <button class="btn btn-primary" data-sug-approve="${esc(s.id)}">${state.lang === "zh" ? "核准" : "Approve"}</button>
+              <button class="btn btn-ghost" data-sug-reject="${esc(s.id)}">${state.lang === "zh" ? "略過" : "Dismiss"}</button>
+            </div>
+          </div>`).join("")}
+      </div>` : ""}
+    </div>
+
     <div class="grid-2 anim-rise d4">
       <div class="card">
         <div class="card-title mb-sm">${esc(t("sys_checks"))}</div>
@@ -402,6 +437,13 @@ async function loadDashboard(refresh = false) {
   animateNumber($("#kpiVaultNum"), data.quarantine_count, 520);
 
   $("#heroGoScan").onclick = () => switchPage("scan");
+  if ($("#dashPrivacyBtn")) $("#dashPrivacyBtn").onclick = openSettings;
+  document.querySelectorAll("[data-sug-approve]").forEach((b) => {
+    b.onclick = async () => { await api(`/api/review/suggestions/${b.dataset.sugApprove}/approve`, { method: "POST" }); loadDashboard(); };
+  });
+  document.querySelectorAll("[data-sug-reject]").forEach((b) => {
+    b.onclick = async () => { await api(`/api/review/suggestions/${b.dataset.sugReject}/reject`, { method: "POST" }); loadDashboard(); };
+  });
   $("#heroQuickScan").onclick = async () => {
     const btn = $("#heroQuickScan");
     btn.disabled = true;
@@ -559,8 +601,11 @@ function renderScanResult(inc, notice = "") {
 
       <div class="summary-hero">
         <p style="margin:0;font-size:14px;line-height:1.65;color:var(--text-strong)">${esc(inc.ai_summary)}</p>
+        ${inc.script_summary ? `<div class="list-sub mt-xs" style="color:var(--accent)">📜 ${esc(inc.script_summary)}</div>` : ""}
+        ${inc.source_url ? `<div class="list-sub mono truncate mt-xs">Source URL: ${esc(inc.source_url)}</div>` : ""}
         <div class="row gap-sm wrap mt-md">
           ${inc.can_quarantine ? `<button class="btn btn-danger" id="btnQuarantineScan">${esc(t("btn_quarantine"))}</button>` : ""}
+          ${inc.auto_quarantined && inc.quarantine_item_id && inc.status === "quarantined" ? `<button class="btn btn-primary" id="btnUndoAutoQ">${state.lang === "zh" ? "一鍵復原自動隔離 (10分鐘內)" : "1-Click Undo Auto-Quarantine"}</button>` : ""}
           <button class="btn btn-ghost" id="btnAskScan">${esc(t("btn_ask_this"))}</button>
           ${inc.status === "quarantined" ? `<button class="btn btn-ghost" id="btnGoVault">${esc(t("btn_view_vault"))}</button>` : ""}
         </div>
@@ -594,6 +639,14 @@ function renderScanResult(inc, notice = "") {
         body: JSON.stringify({ action: "quarantine", confirmed: true }),
       });
       renderScanResult(updated, state.lang === "zh" ? "已移入可逆隔離區，可隨時至「隔離區」還原。" : "Moved to reversible vault.");
+      loadDashboard().catch(() => {});
+    };
+  }
+  if ($("#btnUndoAutoQ")) {
+    $("#btnUndoAutoQ").onclick = async () => {
+      await api(`/api/quarantine/${inc.quarantine_item_id}/restore`, { method: "POST" });
+      const updated = await api(`/api/incidents/${inc.id}`);
+      renderScanResult(updated, state.lang === "zh" ? "已通過 SHA-256 驗證並還原！" : "Verified & restored!");
       loadDashboard().catch(() => {});
     };
   }
@@ -772,7 +825,20 @@ async function openSettings() {
   $("#settingsMessage").classList.add("hidden");
   $("#aiTestResult").classList.add("hidden");
   const s = await api("/api/settings");
-  $("#settingWatchDir").value = s.watch_dir || "";
+  const presets = s.preset_folders || {};
+  const activeSet = new Set((s.watch_folders || []).map((p) => p.toLowerCase()));
+  $("#watchFolderChecks").innerHTML = Object.entries(presets)
+    .map(([name, path]) => {
+      const checked = activeSet.has(String(path).toLowerCase()) ? "checked" : "";
+      return `<label class="row gap-xs" style="font-size:12px;cursor:pointer"><input type="checkbox" data-wf-path="${esc(path)}" ${checked} /><span>${esc(name)}</span></label>`;
+    })
+    .join("");
+  $("#settingResponseMode").value = s.response_mode || "notify";
+  $("#settingHighRiskOnly").checked = Boolean(s.notify_high_risk_only);
+  $("#settingCloudAiConsent").checked = Boolean(s.cloud_ai_consent);
+  $("#settingClipboardMonitor").checked = Boolean(s.clipboard_monitor_enabled);
+  $("#settingUsbMonitor").checked = Boolean(s.usb_monitor_enabled);
+  $("#settingAutostart").checked = Boolean(s.autostart_enabled);
   $("#settingAllowlist").value = (s.allowlisted_domains || []).join("\n");
   $("#aiProviderBadge").textContent = s.active_ai_provider;
   $("#settingsModal").classList.remove("hidden");
@@ -881,12 +947,34 @@ $("#trustSuggestionsBtn").onclick = async () => {
 $("#closeSettingsBtn").onclick = () => $("#settingsModal").classList.add("hidden");
 $("#saveSettingsBtn").onclick = async () => {
   const domains = $("#settingAllowlist").value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-  await api("/api/settings", {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ watch_dir: $("#settingWatchDir").value.trim(), allowlisted_domains: domains }),
-  });
-  showAlert($("#settingsMessage"), state.lang === "zh" ? "已儲存" : "Saved!", true);
+  const folders = Array.from(document.querySelectorAll("[data-wf-path]:checked")).map((el) => el.dataset.wfPath);
+  try {
+    await api("/api/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        watch_folders: folders,
+        allowlisted_domains: domains,
+        response_mode: $("#settingResponseMode").value,
+        notify_high_risk_only: $("#settingHighRiskOnly").checked,
+        cloud_ai_consent: $("#settingCloudAiConsent").checked,
+        clipboard_monitor_enabled: $("#settingClipboardMonitor").checked,
+        usb_monitor_enabled: $("#settingUsbMonitor").checked,
+      }),
+    });
+    const wantAutostart = $("#settingAutostart").checked;
+    if (!state.publicDemoMode) {
+      await api("/api/settings/autostart", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: wantAutostart, consent: wantAutostart }),
+      }).catch(() => {});
+    }
+    showAlert($("#settingsMessage"), state.lang === "zh" ? "設定已儲存並即時生效" : "Saved!", true);
+    loadDashboard().catch(() => {});
+  } catch (err) {
+    showAlert($("#settingsMessage"), err.message, false);
+  }
 };
 $("#testAiBtn").onclick = async () => {
   const res = await api("/api/settings/test-ai", { method: "POST" });

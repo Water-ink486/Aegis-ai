@@ -17,7 +17,7 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def quarantine_file(incident_id: str, original_path_str: str) -> dict:
+def quarantine_file(incident_id: str, original_path_str: str, *, actor: str = "user") -> dict:
     """Safely move a file into the controlled quarantine vault (reversible, never deletes)."""
     src = Path(original_path_str).resolve()
     if not src.exists() or not src.is_file():
@@ -51,8 +51,8 @@ def quarantine_file(incident_id: str, original_path_str: str) -> dict:
         )
         log_audit(
             conn,
-            actor="user",
-            action="approve_quarantine",
+            actor=actor,
+            action="approve_quarantine" if actor == "user" else "auto_quarantine",
             incident_id=incident_id,
             detail={
                 "quarantine_item_id": item_id,

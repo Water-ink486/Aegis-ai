@@ -100,6 +100,17 @@ CREATE TABLE IF NOT EXISTS posture_snapshots (
     created_at      TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS pending_suggestions (
+    id              TEXT PRIMARY KEY,
+    suggestion_type TEXT NOT NULL,
+    target_value    TEXT NOT NULL,
+    reason          TEXT NOT NULL,
+    evidence_count  INTEGER NOT NULL DEFAULT 1,
+    status          TEXT NOT NULL DEFAULT 'pending',
+    created_at      TEXT NOT NULL,
+    resolved_at     TEXT
+);
+
 CREATE TABLE IF NOT EXISTS settings (
     key             TEXT PRIMARY KEY,
     value_json      TEXT NOT NULL,
@@ -132,6 +143,10 @@ def init_db() -> None:
         _ensure_column(conn, "incidents", "explanations_json", "TEXT NOT NULL DEFAULT '{}'")
         _ensure_column(conn, "incidents", "semantic_evidence_json", "TEXT NOT NULL DEFAULT '[]'")
         _ensure_column(conn, "incidents", "metadata_json", "TEXT NOT NULL DEFAULT '{}'")
+        _ensure_column(conn, "incidents", "script_summary", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "incidents", "source_url", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "incidents", "auto_quarantined", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column(conn, "incidents", "undo_expires_at", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "incidents", "pii_redacted_count", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(conn, "incidents", "feedback_adjustment", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(conn, "audit_logs", "prev_hash", "TEXT NOT NULL DEFAULT ''")
