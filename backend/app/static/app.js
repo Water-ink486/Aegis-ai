@@ -314,6 +314,49 @@ function animateNumber(el, target, duration = 550) {
   requestAnimationFrame(tick);
 }
 
+function localizePostureCheck(check) {
+  if (state.lang === "zh") return check;
+  const labels = {
+    windows_defender: "Windows Defender Real-Time Protection",
+    windows_firewall: "Windows Firewall",
+    startup_items: "Startup Items",
+    os_version: "System Information",
+    os_platform: "Operating System Compatibility",
+  };
+  const detail = String(check.detail || "");
+  let translated = detail;
+  if (check.id === "windows_defender") {
+    const age = detail.match(/病毒碼更新：(\d+) 天前/);
+    if (detail.includes("即時防護與防毒引擎已啟用")) {
+      translated = `Real-time protection and antivirus are enabled${age ? ` (signatures updated ${age[1]} days ago)` : ""}.${detail.includes("建議更新病毒碼") ? " Update the antivirus signatures." : ""}`;
+    } else if (detail.includes("處於關閉狀態")) translated = "Windows Defender real-time protection or antivirus is turned off.";
+    else if (detail.includes("無法解析 Defender")) translated = "Could not read Defender status.";
+    else if (detail.includes("未取得權限")) translated = "Status unavailable. Permission may be missing, or another antivirus may be installed.";
+  } else if (check.id === "windows_firewall") {
+    const profiles = detail.match(/[（(](Domain(?:, Private, Public)?|Private(?:, Public)?|Public)[）)]/);
+    if (detail.includes("所有防火牆設定檔均已啟用")) translated = `All firewall profiles are enabled${profiles ? ` (${profiles[1]})` : ""}.`;
+    else if (detail.includes("部分防火牆未啟用")) translated = detail.replace("部分防火牆未啟用：", "Some firewall profiles are disabled: ").replace("。", ".");
+    else if (detail.includes("全部關閉")) translated = "Windows Firewall is disabled for all profiles. Check it now.";
+    else if (detail.includes("無法解析防火牆")) translated = "Could not read firewall settings.";
+    else if (detail.includes("無法讀取防火牆")) translated = "Firewall status is unavailable.";
+  } else if (check.id === "startup_items") {
+    const count = detail.match(/(\d+)/)?.[1] || "0";
+    if (detail.includes("數量正常")) translated = `${count} startup items are configured for the current user; this is within the normal range.`;
+    else if (detail.includes("建議檢視")) translated = `${count} startup items are configured. Review them for unnecessary background programs.`;
+    else translated = `${count} startup items are configured, which is a high count and may include unwanted background programs.`;
+  } else if (check.id === "os_version") {
+    translated = detail.replace("（唯讀安全檢查模式）", "(read-only security checks)");
+  } else if (check.id === "os_platform") {
+    translated = detail.replace("目前系統為 ", "Current system: ").replace("，Windows 專屬安全檢查已略過。", ". Windows-specific security checks were skipped.");
+  }
+  return { ...check, label: labels[check.id] || check.label, detail: translated };
+}
+
+function dailySummary(daily) {
+  if (state.lang === "zh") return daily.summary || "";
+  return `Today: checked ${daily.files_today || 0} files, ${daily.urls_today || 0} URLs, and ${daily.emails_today || 0} messages; flagged ${daily.threats_today || 0} high-risk items (${daily.auto_quarantined_today || 0} automatically quarantined).`;
+}
+
 /* ---------- OVERVIEW ---------- */
 async function loadDashboard(refresh = false) {
   const [data, guard, daily, cfg] = await Promise.all([
@@ -331,14 +374,17 @@ async function loadDashboard(refresh = false) {
   const heroTitle = data.health_score >= 80 ? t("hero_good") : data.health_score >= 60 ? t("hero_warn") : t("hero_bad");
 
   const checksHtml = (data.posture_checks || [])
-    .map((chk) => `
+    .map((rawCheck) => {
+      const chk = localizePostureCheck(rawCheck);
+      return `
       <div class="ev-row">
         <div class="row-between">
           <strong style="font-size:12px">${chk.status === "ok" ? "✓" : chk.status === "critical" ? "✕" : "!"} ${esc(chk.label)}</strong>
           ${chk.score_impact ? `<span class="badge risk-medium">${chk.score_impact}</span>` : ""}
         </div>
         <div class="list-sub">${esc(chk.detail)}</div>
-      </div>`).join("");
+      </div>`;
+    }).join("");
 
   const recentHtml = !data.recent_incidents.length
     ? `<div class="empty-box">${esc(t("no_events"))}</div>`
@@ -426,7 +472,7 @@ async function loadDashboard(refresh = false) {
       <div class="row-between wrap">
         <div>
           <div class="card-title">${t("dashboard_title")}</div>
-          <div class="list-sub mt-xs">${esc(daily.summary || "")}</div>
+          <div class="list-sub mt-xs">${esc(dailySummary(daily))}</div>
         </div>
         <button class="btn btn-ghost" id="dashPrivacyBtn">${state.lang === "zh" ? "管理隱私與自動化" : "Privacy & Automation"}</button>
       </div>
