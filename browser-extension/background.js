@@ -252,14 +252,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.type === "AEGIS_WEBMAIL_SCAN") {
     (async () => {
       try {
-        const res = await fetch(`${API_BASE}/api/scan/email`, {
+        const res = await fetch(`${API_BASE}/api/guard/webmail`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(msg.payload),
         });
         if (!res.ok) throw new Error();
-        const inc = await res.json();
-        sendResponse({ ok: true, incident: inc });
+        const data = await res.json();
+        sendResponse({ ok: true, incident: data.incident || null });
       } catch {
         sendResponse({ ok: false });
       }

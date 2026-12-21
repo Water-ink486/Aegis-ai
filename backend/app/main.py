@@ -75,10 +75,12 @@ app.include_router(settings_api.router)
 
 @app.get("/api/health")
 def health_check() -> dict:
+    consent = bool(get_setting("cloud_ai_consent", False))
     return {
         "status": "ok",
         "service": "AEGIS AI",
-        "ai_provider": settings.active_provider,
+        "cloud_ai_consent": consent,
+        "ai_provider": settings.active_provider if consent else "rule_fallback",
         "monitor_running": watcher_manager.is_running,
         "public_demo_mode": settings.IS_PUBLIC_DEMO,
     }

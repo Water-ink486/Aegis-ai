@@ -386,7 +386,8 @@
       }
     });
     const bodySnippet = (document.body?.innerText || "").slice(0, 1200);
-    const hasUrgency = /urgent|suspended|24\s*hours|立即|停用|驗證/i.test(bodySnippet);
+    // Only flag strong phishing urgency phrases (never generic login UI words like "立即" or "驗證")
+    const hasUrgency = /account\s+suspended|within\s+24\s*hours|final\s+notice|帳號將被停用|24\s*小時內完成|立即停權/i.test(bodySnippet);
 
     chrome.runtime.sendMessage(
       {

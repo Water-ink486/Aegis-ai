@@ -315,7 +315,18 @@ def review_rule_suggestion(suggestion_id: str, payload: RuleSuggestionReviewRequ
 
 
 @router.post("/incidents/{incident_id}/feedback", response_model=IncidentDetailResponse)
-def submit_incident_feedback(incident_id: str, payload: IncidentFeedbackRequest) -> IncidentDetailResponse:
+def submit_incident_feedback(
+    incident_id: str,
+    payload: IncidentFeedbackRequest,
+    x_admin_token: str | None = Header(default=None),
+) -> IncidentDetailResponse:
+    if app_config.settings.IS_PUBLIC_DEMO and (
+        not app_config.settings.ADMIN_TOKEN or x_admin_token != app_config.settings.ADMIN_TOKEN
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="公開展示模式已保護回饋與規則學習功能（僅本機模式或帶管理金鑰可用）。",
+        )
     detail = get_incident_by_id(incident_id)
     if detail is None:
         raise HTTPException(status_code=404, detail="找不到指定的安全事件")

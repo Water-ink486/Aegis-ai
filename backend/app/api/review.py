@@ -3,8 +3,9 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Header, HTTPException
 
+from app.config import settings
 from app.db import get_conn, get_setting, log_audit, set_setting, utc_now_iso
 
 router = APIRouter(prefix="/api/review", tags=["review"])
@@ -19,7 +20,7 @@ def _sync_suggestions_from_feedback() -> None:
             FROM incidents
             WHERE user_feedback = 'false_positive' AND target_type = 'url'
             GROUP BY target_label
-            HAVING cnt >= 1
+            HAVING cnt >= 2
             """
         ).fetchall()
         for r in fp_rows:
@@ -117,7 +118,17 @@ def get_daily_review() -> dict:
 
 
 @router.post("/suggestions/{suggestion_id}/approve")
-def approve_suggestion(suggestion_id: str) -> dict:
+def approve_suggestion(
+    suggestion_id: str,
+    x_admin_token: str | None = Header(default=None),
+) -> dict:
+    if settings.IS_PUBLIC_DEMO and (
+        not settings.ADMIN_TOKEN or x_admin_token != settings.ADMIN_TOKEN
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="公開展示模式不允許核准白名單或規則建議。",
+        )
     with get_conn() as conn:
         row = conn.execute("SELECT * FROM pending_suggestions WHERE id = ?", (suggestion_id,)).fetchone()
         if row is None:
@@ -136,7 +147,17 @@ def approve_suggestion(suggestion_id: str) -> dict:
 
 
 @router.post("/suggestions/{suggestion_id}/reject")
-def reject_suggestion(suggestion_id: str) -> dict:
+def reject_suggestion(
+    suggestion_id: str,
+    x_admin_token: str | None = Header(default=None),
+) -> dict:
+    if settings.IS_PUBLIC_DEMO and (
+        not settings.ADMIN_TOKEN or x_admin_token != settings.ADMIN_TOKEN
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="公開展示模式不允許操作待審建議。",
+        )
     with get_conn() as conn:
         row = conn.execute("SELECT * FROM pending_suggestions WHERE id = ?", (suggestion_id,)).fetchone()
         if row is None:

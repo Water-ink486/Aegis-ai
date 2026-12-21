@@ -520,6 +520,77 @@ def test_download_guard_page_structure_and_daily_review(monkeypatch, tmp_path):
     assert daily.json()["urls_today"] >= 1
 
 
+def test_health_and_test_ai_reflect_cloud_ai_consent(monkeypatch, tmp_path):
+    test_db = tmp_path / "consent_health.db"
+    monkeypatch.setattr(app_config, "DB_PATH", test_db)
+    monkeypatch.setattr(app_db, "DB_PATH", test_db)
+    monkeypatch.setattr(app_config.settings, "ADAPTION_API_KEY", "dummy-key")
+    monkeypatch.setattr(app_config.settings, "ADAPTION_BASE_URL", "https://adaption.example/v1")
+    monkeypatch.setattr(app_config.settings, "AI_PROVIDER", "adaption")
+    app_db.init_db()
+    client = TestClient(app)
+
+    # Consent OFF by default -> /api/health must report rule_fallback & cloud_ai_consent=False
+    h_off = client.get("/api/health").json()
+    assert h_off["cloud_ai_consent"] is False
+    assert h_off["ai_provider"] == "rule_fallback"
+
+    t_off = client.post("/api/settings/test-ai").json()
+    assert t_off["ok"] is False
+    assert t_off["mode"] == "consent_disabled"
+
+    # Enable consent -> /api/health reports adaption
+    client.put("/api/settings", json={"cloud_ai_consent": True})
+    h_on = client.get("/api/health").json()
+    assert h_on["cloud_ai_consent"] is True
+    assert h_on["ai_provider"] == "adaption"
+
+
+def test_page_structure_allows_subdomain_logins_and_private_router_ip(monkeypatch, tmp_path):
+    test_db = tmp_path / "ps_fp.db"
+    monkeypatch.setattr(app_config, "DB_PATH", test_db)
+    monkeypatch.setattr(app_db, "DB_PATH", test_db)
+    app_db.init_db()
+    client = TestClient(app)
+
+    for url, host, action_host in [
+        ("https://www.bank.com.tw/login", "www.bank.com.tw", "ebank.bank.com.tw"),
+        ("https://www.example.com/signin", "www.example.com", "login.example.com"),
+        ("https://accounts.example.com/auth", "accounts.example.com", "www.example.com"),
+        ("http://192.168.1.1/login", "192.168.1.1", "192.168.1.1"),
+    ]:
+        res = client.post(
+            "/api/guard/page-structure",
+            json={
+                "url": url,
+                "host": host,
+                "title": "Sign In",
+                "password_count": 1,
+                "form_action_hosts": [action_host],
+                "has_urgency_text": False,
+            },
+        )
+        assert res.status_code == 200
+        assert res.json()["flagged"] is False
+
+
+def test_public_demo_protects_feedback_and_review_suggestions(monkeypatch, tmp_path):
+    test_db = tmp_path / "public_wl.db"
+    monkeypatch.setattr(app_config, "DB_PATH", test_db)
+    monkeypatch.setattr(app_db, "DB_PATH", test_db)
+    monkeypatch.setattr(app_config.settings, "IS_PUBLIC_DEMO", True)
+    monkeypatch.setattr(app_config.settings, "ADMIN_TOKEN", "secret-token")
+    app_db.init_db()
+    client = TestClient(app)
+
+    scan = client.post("/api/scan/url", json={"url": "http://xn--microsft-login.zip/verify"}).json()
+    # Anonymous feedback blocked in public demo mode
+    assert client.post(f"/api/incidents/{scan['id']}/feedback", json={"feedback": "false_positive"}).status_code == 403
+    # Anonymous approve/reject blocked in public demo mode
+    assert client.post("/api/review/suggestions/fake-id/approve").status_code == 403
+    assert client.post("/api/review/suggestions/fake-id/reject").status_code == 403
+
+
 def test_guard_alerts_even_when_system_uptime_under_300s(monkeypatch, tmp_path):
     import app.api.guard as api_guard
     test_db = tmp_path / "uptime_test.db"

@@ -231,14 +231,24 @@ def _resolve_remote_config() -> tuple[str, str, str, str] | None:
 
 
 def test_ai_connection() -> dict[str, Any]:
-    """Check connectivity to the configured remote AI provider (Adaption / OpenAI-compatible)."""
+    """Check connectivity to the configured remote AI provider and report consent state."""
+    consent = bool(get_setting("cloud_ai_consent", False))
     remote = _resolve_remote_config()
     if remote is None:
         return {
             "ok": True,
+            "consent_enabled": consent,
             "provider": "rule_fallback",
             "mode": "local_fallback",
             "message": "目前使用本地確定性規則引擎（rule_fallback），無需外部金鑰即可運作。填入 ADAPTION_API_KEY 與 ADAPTION_BASE_URL 後可切換雲端推理。",
+        }
+    if not consent:
+        return {
+            "ok": False,
+            "consent_enabled": False,
+            "provider": "rule_fallback",
+            "mode": "consent_disabled",
+            "message": "已偵測到雲端 AI 設定，但「雲端 AI 分析」總開關目前為關閉，因此掃描仍只會使用 rule_fallback。請勾選同意並儲存設定後再測試。",
         }
     provider_name, base_url, api_key, model = remote
     try:

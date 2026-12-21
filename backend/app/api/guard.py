@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ipaddress
 from pathlib import Path
 import threading
 import time
@@ -14,6 +15,7 @@ from app.schemas import EvidenceItem, ScanResultEvidence
 from app.services.incident_service import run_incident_pipeline
 from app.services.notifier import notify_threat
 from app.services.policy import score_to_risk_level
+from app.services.scanner.email_scanner import scan_email
 from app.services.scanner.file_scanner import scan_file_path
 from app.services.scanner.url_scanner import scan_url
 from app.services.watcher import watcher_manager
@@ -50,12 +52,41 @@ class TrustDomainRequest(BaseModel):
     domain: str
 
 
+SECOND_LEVEL_TLDS = {
+    "com.tw", "org.tw", "net.tw", "edu.tw", "gov.tw",
+    "co.uk", "org.uk", "ac.uk", "co.jp", "ne.jp", "or.jp",
+    "com.au", "com.cn", "com.hk", "co.kr", "com.sg",
+}
+
+
+def _base_domain(host: str) -> str:
+    clean = host.strip().lower().rstrip(".")
+    parts = [p for p in clean.split(".") if p]
+    if len(parts) <= 2:
+        return clean
+    tail2 = ".".join(parts[-2:])
+    if tail2 in SECOND_LEVEL_TLDS and len(parts) >= 3:
+        return ".".join(parts[-3:])
+    return tail2
+
+
+def _is_private_or_local_host(host: str) -> bool:
+    clean = host.strip().lower()
+    if not clean or clean in ("localhost",) or clean.endswith(".local"):
+        return True
+    try:
+        ip = ipaddress.ip_address(clean)
+        return ip.is_private or ip.is_loopback or ip.is_link_local
+    except ValueError:
+        return False
+
+
 def _is_internal_url(url: str) -> bool:
     parsed = urlparse(url)
     if parsed.scheme.lower() not in ("http", "https"):
         return True
     host = (parsed.hostname or "").lower()
-    return host in ("localhost", "127.0.0.1", "0.0.0.0", "::1", "")
+    return _is_private_or_local_host(host)
 
 
 @router.get("/status")
@@ -241,7 +272,8 @@ def guard_completed_download(payload: GuardDownloadRequest) -> dict:
 @router.post("/page-structure")
 def guard_page_structure(payload: GuardPageStructureRequest) -> dict:
     """Analyze webpage structure when password fields exist (never collects actual typed passwords)."""
-    if payload.password_count <= 0 or _is_internal_url(payload.url):
+    parsed_host = (payload.host or urlparse(payload.url).hostname or "").lower()
+    if payload.password_count <= 0 or _is_internal_url(payload.url) or _is_private_or_local_host(parsed_host):
         return {"flagged": False, "score": 0}
 
     allowlist = get_setting("allowlisted_domains", [])
@@ -263,9 +295,10 @@ def guard_page_structure(payload: GuardPageStructureRequest) -> dict:
             )
         )
 
+    page_base = _base_domain(host)
     cross_hosts = [
         h.lower() for h in payload.form_action_hosts
-        if h and h.lower() != host and not h.lower().endswith("." + host)
+        if h and not _is_private_or_local_host(h) and _base_domain(h) != page_base
     ]
     if cross_hosts:
         evidence.append(
@@ -274,8 +307,8 @@ def guard_page_structure(payload: GuardPageStructureRequest) -> dict:
                 category="page_structure",
                 severity="high",
                 weight=40,
-                title="登入表單將密碼送往不同網域",
-                detail=f"目前頁面為 {host}，但表單提交目的地為 {', '.join(cross_hosts[:3])}。",
+                title="登入表單將密碼送往不同主網域",
+                detail=f"目前主網域為 {page_base}，但表單提交目的地為 {', '.join(cross_hosts[:3])}。",
             )
         )
 
@@ -286,8 +319,8 @@ def guard_page_structure(payload: GuardPageStructureRequest) -> dict:
                 category="page_structure",
                 severity="medium",
                 weight=20,
-                title="登入頁面出現催促或帳號停權字眼",
-                detail="結合密碼輸入欄與倒數／停權提示為常見釣魚頁面結構。",
+                title="登入頁面出現高風險催促或停權話術",
+                detail="結合密碼輸入欄與帳號停權／限時警告為常見釣魚頁面結構。",
             )
         )
 
@@ -322,3 +355,28 @@ def guard_page_structure(payload: GuardPageStructureRequest) -> dict:
         "incident_id": inc.id,
         "host": host,
     }
+
+
+class GuardWebmailRequest(BaseModel):
+    subject: str = ""
+    sender: str = ""
+    body: str
+
+
+@router.post("/webmail")
+def guard_webmail(payload: GuardWebmailRequest) -> dict:
+    """Scan opened Gmail/Outlook webmail and only persist to History if suspicious (score >= 40)."""
+    if not payload.body.strip():
+        return {"flagged": False, "score": 0}
+    allowlist = get_setting("allowlisted_domains", [])
+    scan = scan_email(
+        subject=payload.subject,
+        sender=payload.sender,
+        body=payload.body,
+        allowlisted_domains=allowlist,
+    )
+    if scan.rule_score < 40 and not scan.prompt_injection:
+        return {"flagged": False, "score": scan.rule_score}
+    inc = run_incident_pipeline(scan, source="webmail_guard")
+    watcher_manager.broadcast_incident(inc.model_dump())
+    return {"flagged": True, "incident": inc.model_dump()}
