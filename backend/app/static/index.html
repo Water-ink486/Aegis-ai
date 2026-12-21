@@ -86,7 +86,7 @@
               </label>
               <div class="row gap-xs wrap mt-sm">
                 <input id="scriptAnalysisInput" type="file" hidden accept=".ps1,.bat,.js,.vbs" />
-                <button class="btn btn-ghost" id="scriptAnalysisBtn">說明腳本行為（需確認雲端傳送）</button>
+                <button class="btn btn-ghost" id="scriptAnalysisBtn" data-i18n="script_analysis_btn">說明腳本行為（需確認雲端傳送）</button>
               </div>
               <div id="scriptAnalysisResult" class="alert alert-ok hidden mt-sm"></div>
               <div class="label-sm mt-md" data-i18n="demo_samples">快速 Demo 測試樣本</div>
@@ -139,10 +139,10 @@
           </div>
           <div class="row gap-xs wrap">
             <a class="btn btn-ghost" href="/api/reports/export?format=markdown" download data-i18n="btn_export">匯出報告</a>
-            <button class="btn btn-ghost" id="weeklySummaryBtn">本週摘要</button>
-            <button class="btn btn-ghost" id="dailySummaryBtn">今日摘要</button>
-            <button class="btn btn-ghost" id="triageBtn">事件分診 / 今日待辦</button>
-            <button class="btn btn-ghost" id="trustSuggestionsBtn">個人化信任建議</button>
+            <button class="btn btn-ghost" id="weeklySummaryBtn" data-i18n="weekly_summary">本週摘要</button>
+            <button class="btn btn-ghost" id="dailySummaryBtn" data-i18n="daily_summary">今日摘要</button>
+            <button class="btn btn-ghost" id="triageBtn" data-i18n="triage">事件分診 / 今日待辦</button>
+            <button class="btn btn-ghost" id="trustSuggestionsBtn" data-i18n="trust_suggestions">個人化信任建議</button>
             <button class="btn btn-ghost" id="resetDemoBtn" data-i18n="btn_reset">清空測試紀錄</button>
           </div>
         </div>
@@ -203,13 +203,13 @@
         <div class="mini-box stack-xs">
           <div class="label-sm" data-i18n="set_response_mode">自動回應等級</div>
           <select id="settingResponseMode" class="select full">
-            <option value="observe">觀察（僅記錄）</option>
-            <option value="notify">提醒（預設 — 通知並給建議，由人確認）</option>
-            <option value="auto">自動（僅規則確定的嚴重檔案自動隔離，10分鐘內可復原）</option>
+            <option value="observe" data-i18n-value="mode_observe">觀察（僅記錄）</option>
+            <option value="notify" data-i18n-value="mode_notify">提醒（預設 — 通知並提供建議，由人確認）</option>
+            <option value="auto" data-i18n-value="mode_auto">自動（僅規則確定的嚴重檔案自動隔離，10 分鐘內可復原）</option>
           </select>
           <label class="row gap-xs mt-xs" style="font-size:12px;cursor:pointer">
             <input type="checkbox" id="settingHighRiskOnly" />
-            <span>專注模式：僅在 High / Critical 風險時跳桌面通知</span>
+            <span data-i18n="high_risk_only">專注模式：僅在 High / Critical 風險時跳桌面通知</span>
           </label>
         </div>
 
@@ -220,25 +220,25 @@
           </div>
           <label class="row gap-xs mt-xs" style="font-size:12px;cursor:pointer">
             <input type="checkbox" id="settingCloudAiConsent" />
-            <span>我同意將「經 PII 遮罩的摘要、網域與頁面結構」送往雲端 AI 分析（關閉則全走本機規則）</span>
+            <span data-i18n="cloud_consent">我同意將經個資遮罩的摘要、網域與頁面結構送往雲端 AI 分析（關閉則使用本機規則）</span>
           </label>
           <button class="btn btn-ghost full mt-xs" id="testAiBtn" data-i18n="btn_test_ai">測試 AI 連線</button>
           <div id="aiTestResult" class="alert hidden mt-xs"></div>
         </div>
 
         <div class="mini-box stack-xs">
-          <div class="label-sm">進階輸入監控（預設關閉，需明確授權）</div>
+          <div class="label-sm" data-i18n="advanced_monitoring">進階輸入監控（預設關閉，需明確授權）</div>
           <label class="row gap-xs" style="font-size:12px;cursor:pointer">
             <input type="checkbox" id="settingClipboardMonitor" />
-            <span>剪貼簿防護（偵測複製的可疑指令與短網址）</span>
+            <span data-i18n="clipboard_monitor">剪貼簿防護（偵測複製的可疑指令與短網址）</span>
           </label>
           <label class="row gap-xs" style="font-size:12px;cursor:pointer">
             <input type="checkbox" id="settingUsbMonitor" />
-            <span>USB 隨身碟自動掃描（插入時掃描根目錄執行檔）</span>
+            <span data-i18n="usb_monitor">USB 隨身碟自動掃描（插入時掃描根目錄執行檔）</span>
           </label>
           <label class="row gap-xs" style="font-size:12px;cursor:pointer">
             <input type="checkbox" id="settingAutostart" />
-            <span>Windows 開機自動在系統匣背景啟動（需您同意才寫入啟動項）</span>
+            <span data-i18n="autostart">Windows 開機時在系統匣背景啟動（需同意才寫入啟動項）</span>
           </label>
         </div>
 
@@ -250,7 +250,7 @@
         <div class="mini-box">
           <div class="label-sm" data-i18n="set_ext_title">瀏覽器網頁防護（Chrome / Edge）</div>
           <div class="list-sub mt-xs" data-i18n="set_ext_desc">
-            前往 <code>edge://extensions</code> 或 <code>chrome://extensions</code> → 開啟「開發人員模式」→「載入未封裝項目」，選擇 <code>browser-extension</code> 資料夾。
+            前往 edge://extensions 或 chrome://extensions，開啟開發人員模式，選擇「載入未封裝項目」，再選 browser-extension 資料夾。
           </div>
         </div>
 

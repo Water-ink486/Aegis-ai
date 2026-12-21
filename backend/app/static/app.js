@@ -30,9 +30,28 @@ const I18N = {
     opt_all: "全部",
     pick_event: "點擊左側任一事件查看說明與操作。",
     set_title: "防護設定",
+    set_folders: "監控資料夾（遞迴監控；Temp 僅掃新建執行檔與壓縮檔）",
+    set_response_mode: "自動回應等級",
+    mode_observe: "觀察（僅記錄）",
+    mode_notify: "提醒（預設 — 通知並提供建議，由人確認）",
+    mode_auto: "自動（僅規則確定的嚴重檔案自動隔離，10 分鐘內可復原）",
+    high_risk_only: "專注模式：僅在 High / Critical 風險時跳桌面通知",
+    cloud_consent: "我同意將經個資遮罩的摘要、網域與頁面結構送往雲端 AI 分析（關閉則使用本機規則）",
+    advanced_monitoring: "進階輸入監控（預設關閉，需明確授權）",
+    clipboard_monitor: "剪貼簿防護（偵測複製的可疑指令與短網址）",
+    usb_monitor: "USB 隨身碟自動掃描（插入時掃描根目錄執行檔）",
+    autostart: "Windows 開機時在系統匣背景啟動（需同意才寫入啟動項）",
+    script_analysis_btn: "說明腳本行為（需確認雲端傳送）",
+    triage: "事件分診 / 今日待辦", trust_suggestions: "個人化信任建議",
+    script_consent: "腳本文字（上限 120KB）會先遮罩常見個資，再送到雲端 AI 分析。系統不會執行腳本。要繼續嗎？",
+    script_analyzing: "分析中…", script_downloads: "下載", script_settings: "設定變更", script_destinations: "連線目的地", script_obfuscation: "混淆", script_unknown: "未辨識", script_provider: "Provider", script_redacted: "遮罩項目",
+    chat_consent: "對話內容與事件摘要會先遮罩常見個資，再送到雲端 AI。按「取消」只使用本機規則助理。允許送出？",
+    triage_empty: "目前沒有高優先未處理事件。", today_todo: "今日待辦", triage_action: "先處理高風險事件；不要點擊可疑連結或執行附件；透過官方管道查證來源。",
+    trust_prefix: "信任建議（尚未套用）", trust_empty: "目前沒有符合條件的信任建議；系統未變更白名單。",
+    dashboard_title: "今日防護面板 & 隱私總覽", pending_suggestions: "待審建議（需您親自核准，不會自動套用）", approve: "核准", dismiss: "略過",
     set_watch_dir: "即時監控資料夾",
     set_allowlist: "信任網域白名單（每行一個）",
-    set_ai_engine: "AI 引擎",
+    set_ai_engine: "雲端 AI 分析總開關（一次同意）",
     set_ext_title: "瀏覽器網頁防護（Chrome / Edge）",
     set_ext_desc: "前往 edge://extensions 或 chrome://extensions → 開啟開發人員模式 → 載入未封裝項目 → 選 browser-extension 資料夾。",
     btn_test_ai: "測試 AI 連線",
@@ -81,7 +100,6 @@ const I18N = {
     rule_added: "建議已加入待審清單。",
     rule_review_notice: "按「驗證並啟用」會先比對良性與詐騙樣本；命中良性樣本的建議會被拒絕。",
     rule_unavailable: "回饋已記錄；這次沒有產生可供審查的規則建議。",
-    rule_review_notice: "核准只記錄人工審查結果；規則經測試並手動加入前，不會影響掃描。",
     rule_counterexamples: "反例",
     weekly_summary: "本週摘要",
     daily_summary: "今日摘要",
@@ -125,9 +143,28 @@ const I18N = {
     opt_all: "All",
     pick_event: "Select an event on the left to view details.",
     set_title: "Settings",
+    set_folders: "Monitored folders (recursive; Temp scans only newly created executables and archives)",
+    set_response_mode: "Automatic response level",
+    mode_observe: "Observe (log only)",
+    mode_notify: "Notify (default — suggest actions for human review)",
+    mode_auto: "Automatic (quarantine only rule-confirmed severe files; reversible within 10 minutes)",
+    high_risk_only: "Focus mode: show desktop notifications only for High / Critical risks",
+    cloud_consent: "I agree to send PII-redacted summaries, domains, and page structure to cloud AI (off uses local rules)",
+    advanced_monitoring: "Advanced input monitoring (off by default; explicit consent required)",
+    clipboard_monitor: "Clipboard protection (detect copied suspicious commands and short URLs)",
+    usb_monitor: "Automatic USB scan (scan root-level executables when inserted)",
+    autostart: "Start in the system tray at Windows sign-in (consent required)",
+    script_analysis_btn: "Explain script behavior (cloud consent required)",
+    triage: "Incident triage / today's tasks", trust_suggestions: "Personalized trust suggestions",
+    script_consent: "Script text (up to 120 KB) will be PII-masked before cloud analysis. The script will not run. Continue?",
+    script_analyzing: "Analyzing…", script_downloads: "Downloads", script_settings: "Settings changed", script_destinations: "Destinations", script_obfuscation: "Obfuscation", script_unknown: "Not identified", script_provider: "Provider", script_redacted: "Items redacted",
+    chat_consent: "Chat and incident context will be PII-masked before cloud analysis. Cancel uses the local assistant only. Allow cloud use?",
+    triage_empty: "No high-priority open incidents.", today_todo: "Today's tasks", triage_action: "Handle high-risk incidents first; avoid suspicious links and attachments; verify through official channels.",
+    trust_prefix: "Trust suggestions (not applied)", trust_empty: "No suggestions meet the threshold. The allowlist was not changed.",
+    dashboard_title: "Today's Protection & Privacy Overview", pending_suggestions: "Pending Suggestions (human approval required)", approve: "Approve", dismiss: "Dismiss",
     set_watch_dir: "Watchdog Folder",
     set_allowlist: "Trusted Domains (one per line)",
-    set_ai_engine: "AI Engine",
+    set_ai_engine: "Cloud AI analysis (one-time consent)",
     set_ext_title: "Browser Web Guard (Chrome / Edge)",
     set_ext_desc: "Open chrome://extensions or edge://extensions → Developer mode → Load unpacked → select the browser-extension folder.",
     btn_test_ai: "Test AI Connection",
@@ -224,6 +261,7 @@ async function api(url, opts = {}) {
 function applyI18n() {
   document.documentElement.lang = state.lang === "zh" ? "zh-Hant" : "en";
   document.querySelectorAll("[data-i18n]").forEach((el) => (el.textContent = t(el.dataset.i18n)));
+  document.querySelectorAll("[data-i18n-value]").forEach((el) => (el.textContent = t(el.dataset.i18nValue)));
   const summaryButton = $("#weeklySummaryBtn");
   if (summaryButton) summaryButton.textContent = t("weekly_summary");
   const dailyButton = $("#dailySummaryBtn");
@@ -241,7 +279,8 @@ function showAlert(el, msg, ok = true) {
 const riskBadge = (lvl) => `<span class="badge risk-${esc(lvl)}">${esc(String(lvl).toUpperCase())}</span>`;
 const statusBadge = (st) => {
   const zh = { open: "待處理", quarantined: "已隔離", restored: "已還原", dismissed: "已忽略", resolved: "已解決" };
-  return `<span class="badge st-${esc(st)}">${state.lang === "zh" ? zh[st] || st : st}</span>`;
+  const en = { open: "Open", quarantined: "Quarantined", restored: "Restored", dismissed: "Dismissed", resolved: "Resolved" };
+  return `<span class="badge st-${esc(st)}">${state.lang === "zh" ? zh[st] || st : en[st] || st}</span>`;
 };
 
 function switchPage(page) {
@@ -316,6 +355,7 @@ async function loadDashboard(refresh = false) {
   const heroStateLabel = state.lang === "zh"
     ? (heroState === "good" ? "守護中" : heroState === "warn" ? "留意風險" : "高風險警戒")
     : (heroState === "good" ? "PROTECTED" : heroState === "warn" ? "ATTENTION" : "ALERT");
+  const modeLabel = ({ observe: t("mode_observe"), notify: t("mode_notify"), auto: t("mode_auto") })[cfg.response_mode] || cfg.response_mode || "notify";
 
   $("#dashboardContent").innerHTML = `
     <div class="card hero anim-rise">
@@ -385,7 +425,7 @@ async function loadDashboard(refresh = false) {
     <div class="card anim-rise d3">
       <div class="row-between wrap">
         <div>
-          <div class="card-title">${state.lang === "zh" ? "今日防護面板 & 隱私總覽" : "Today's Protection & Privacy Overview"}</div>
+          <div class="card-title">${t("dashboard_title")}</div>
           <div class="list-sub mt-xs">${esc(daily.summary || "")}</div>
         </div>
         <button class="btn btn-ghost" id="dashPrivacyBtn">${state.lang === "zh" ? "管理隱私與自動化" : "Privacy & Automation"}</button>
@@ -394,13 +434,13 @@ async function loadDashboard(refresh = false) {
         <span class="badge st-open">${state.lang === "zh" ? "今日檔案" : "Files today"}: ${daily.files_today || 0}</span>
         <span class="badge st-open">${state.lang === "zh" ? "今日網址" : "URLs today"}: ${daily.urls_today || 0}</span>
         <span class="badge ${daily.threats_today ? "risk-high" : "risk-safe"}">${state.lang === "zh" ? "今日攔截/風險" : "Threats today"}: ${daily.threats_today || 0}</span>
-        <span class="badge st-restored">${state.lang === "zh" ? "回應模式" : "Mode"}: ${esc(cfg.response_mode || "notify")}</span>
+        <span class="badge st-restored">${state.lang === "zh" ? "回應模式" : "Mode"}: ${esc(modeLabel)}</span>
         <span class="badge ${cfg.cloud_ai_consent ? "risk-low" : "st-dismissed"}">${state.lang === "zh" ? (cfg.cloud_ai_consent ? "雲端 AI: 已同意 (PII 遮罩)" : "雲端 AI: 關閉 (純本機)") : (cfg.cloud_ai_consent ? "Cloud AI: ON (PII Redacted)" : "Cloud AI: OFF (Local)")}</span>
       </div>
       <div class="list-sub mono mt-xs">${state.lang === "zh" ? "目前監控資料夾：" : "Monitored folders: "}${esc((cfg.watch_folders || [data.watch_dir]).join(" · "))}</div>
       ${(daily.pending_suggestions || []).length ? `
       <div class="mt-md stack-xs">
-        <div class="label-sm">${state.lang === "zh" ? "待審建議（需您親自核准，不會自動套用）" : "Pending Suggestions (Human approval required)"}</div>
+        <div class="label-sm">${t("pending_suggestions")}</div>
         ${daily.pending_suggestions.map((s) => `
           <div class="ev-row row-between wrap">
             <div style="min-width:0;flex:1">
@@ -408,8 +448,8 @@ async function loadDashboard(refresh = false) {
               <div class="list-sub">${esc(s.reason)}</div>
             </div>
             <div class="row gap-xs">
-              <button class="btn btn-primary" data-sug-approve="${esc(s.id)}">${state.lang === "zh" ? "核准" : "Approve"}</button>
-              <button class="btn btn-ghost" data-sug-reject="${esc(s.id)}">${state.lang === "zh" ? "略過" : "Dismiss"}</button>
+              <button class="btn btn-primary" data-sug-approve="${esc(s.id)}">${t("approve")}</button>
+              <button class="btn btn-ghost" data-sug-reject="${esc(s.id)}">${t("dismiss")}</button>
             </div>
           </div>`).join("")}
       </div>` : ""}
@@ -781,7 +821,9 @@ async function selectIncidentDetail(id) {
   };
   $("#fbAppealBtn").onclick = async () => {
     await openAssistant(inc);
-    await sendAssistant("我想申訴這筆誤報，請先問我幾個確認問題，再整理查證依據；不要自動加入白名單。");
+    await sendAssistant(state.lang === "zh"
+      ? "我想申訴這筆誤報，請先問我幾個確認問題，再整理查證依據；不要自動加入白名單。"
+      : "I want to appeal this false alarm. Ask a few verification questions and summarize the evidence. Do not change the allowlist.");
   };
   loadHistory();
 }
@@ -867,7 +909,7 @@ async function openAssistant(inc) {
 async function sendAssistant(text) {
   const content = text.trim();
   if (!content) return;
-  const cloudConsent = confirm("對話內容與事件摘要會先遮罩常見個資，再送到雲端 AI。按「取消」只使用本機規則助理。允許送出？");
+  const cloudConsent = confirm(t("chat_consent"));
   $("#assistantInput").value = "";
   const box = $("#assistantMessages");
   box.insertAdjacentHTML("beforeend", `<div class="msg msg-user anim-rise">${esc(content)}</div>`);
@@ -935,13 +977,13 @@ $("#triageBtn").onclick = async () => {
   try {
     const result = await api("/api/reports/triage");
     const priorities = result.priorities.map((x, i) => `${i + 1}. ${x.target} (${x.score}) — ${x.reason}`).join("\n");
-    showAlert($("#historyMessage"), `${priorities || "目前沒有高優先未處理事件。"}\n今日待辦：${result.todo.join("；")}`, true);
+    showAlert($("#historyMessage"), `${priorities || t("triage_empty")}\n${t("today_todo")}: ${state.lang === "zh" ? result.todo.join("；") : t("triage_action")}`, true);
   } catch (err) { showAlert($("#historyError"), err.message, false); }
 };
 $("#trustSuggestionsBtn").onclick = async () => {
   try {
     const items = await api("/api/reports/trust-suggestions");
-    showAlert($("#historyMessage"), items.length ? `信任建議（尚未套用）：${items.map((x) => `${x.domain} (${x.false_positive_count} 次誤報)`).join("、")}` : "目前沒有符合條件的信任建議；系統未變更白名單。", true);
+    showAlert($("#historyMessage"), items.length ? `${t("trust_prefix")}: ${items.map((x) => `${x.domain} (${x.false_positive_count} ${state.lang === "zh" ? "次誤報" : "false alarms"})`).join(state.lang === "zh" ? "、" : ", ")}` : t("trust_empty"), true);
   } catch (err) { showAlert($("#historyError"), err.message, false); }
 };
 $("#closeSettingsBtn").onclick = () => $("#settingsModal").classList.add("hidden");
@@ -1006,15 +1048,15 @@ $("#scriptAnalysisBtn").onclick = () => $("#scriptAnalysisInput").click();
 $("#scriptAnalysisInput").onchange = async (e) => {
   const file = e.target.files?.[0];
   if (!file) return;
-  if (!confirm(`腳本文字（上限 120KB）會先遮罩常見個資，再送到雲端 AI 分析。系統不會執行腳本。要繼續嗎？`)) return;
+  if (!confirm(t("script_consent"))) return;
   const output = $("#scriptAnalysisResult");
   output.classList.remove("hidden");
-  output.textContent = "分析中…";
+  output.textContent = t("script_analyzing");
   try {
     const content = await file.text();
     const result = await api("/api/assistant/script-analysis", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ filename: file.name, content: content.slice(0, 120000), cloud_consent: true }) });
     const a = result.analysis;
-    output.textContent = `${a.summary}\n下載：${(a.downloads || []).join("; ") || "未辨識"}\n設定變更：${(a.settings_changed || []).join("; ") || "未辨識"}\n連線目的地：${(a.destinations || []).join(", ") || "未辨識"}\n混淆：${a.obfuscation}\nProvider：${result.provider}；遮罩 ${result.pii_redacted_count} 項`;
+    output.textContent = `${a.summary}\n${t("script_downloads")}: ${(a.downloads || []).join("; ") || t("script_unknown")}\n${t("script_settings")}: ${(a.settings_changed || []).join("; ") || t("script_unknown")}\n${t("script_destinations")}: ${(a.destinations || []).join(", ") || t("script_unknown")}\n${t("script_obfuscation")}: ${a.obfuscation}\n${t("script_provider")}: ${result.provider}; ${t("script_redacted")}: ${result.pii_redacted_count}`;
   } catch (err) { output.textContent = err.message; }
   finally { e.target.value = ""; }
 };
