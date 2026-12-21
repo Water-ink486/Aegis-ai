@@ -107,12 +107,18 @@ pip install opencv-python-headless
 
 ### Deployment notes
 
-- On Render's free plan, an idle service may sleep; allow up to about 50 seconds for the first request to wake it.
+- On Render's free plan, an idle service may sleep; allow up to about 50 seconds for the first request to wake it. This is an expected platform behavior, not a measured cold-start time for this app.
 - The default Render filesystem is ephemeral, so scan history and uploaded files can disappear after a restart or redeploy. Do not rely on it for persistent records.
 - Set `AEGIS_ADMIN_TOKEN` in Render's environment to enable protected demo reset, trust-domain, and settings operations. Set `AEGIS_EXTENSION_ID` to the installed Chrome/Edge extension ID to allow its CORS origin. Both values are secret or deployment-specific and are configured as unsynced environment variables in `render.yaml`.
 - Local environment variables are listed in `backend/.env.example`.
 - Uploaded non-email files are streamed to disk, limited to 25 MB each, retained for up to one hour, and capped at 100 MB total by default. Uploads are rate-limited to 10 per client IP per hour; tune these defaults with the `AEGIS_*UPLOAD*` variables.
-- The container trusts forwarded client IP headers from the Render proxy so upload rate limits are applied per visitor.
+- The container trusts forwarded client IP headers from the Render proxy so upload rate limits can be applied per visitor. This proxy behavior has not been verified on a live Render deployment; test with two different client networks before relying on per-visitor limits.
+- The Dockerfile runs as the non-root `aegis` user and assigns `/app` to that user. Container write access to `data/` has not yet been verified in a deployed environment.
+- Render deployment checks are still pending: confirm that proxy headers separate upload limits by visitor, that the non-root process can write to `data/`, and measure the first request after the service sleeps. The roughly 50-second wake-up note above is an estimate, not a test result.
+
+### Cloud AI verification status
+
+The real `glm-5.2` endpoint has not been exercised with a live API key. Depending on the operation, cloud calls use short timeouts (5.5 seconds for scan analysis, 4 seconds for several assistant features, and 18 seconds for script explanation) and fall back to the local rule engine or a feature-specific unavailable result when a call fails. A scan that falls back may look normal in the UI; inspect its decision trace and confirm the provider is `adaption` when validating live model behavior. The configured timeout may be used on a retry, so total wait time can be longer than one timeout interval.
 
 1. Push this repository to **GitHub** (`.gitignore` excludes `.env`, `data/`, and `.venv/`).
 2. On **Render**, choose **New → Blueprint** and select your GitHub repo (it reads `render.yaml` automatically), **or** deploy via **Railway / Fly.io** using `Dockerfile`.
