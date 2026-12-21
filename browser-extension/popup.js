@@ -7,6 +7,8 @@ async function init() {
   const hostVal = document.getElementById("hostVal");
   const summaryVal = document.getElementById("summaryVal");
   const trustBtn = document.getElementById("trustBtn");
+  const analyzePageBtn = document.getElementById("analyzePageBtn");
+  const pageAnalysis = document.getElementById("pageAnalysis");
 
   document.getElementById("openConsoleBtn").onclick = () => {
     chrome.tabs.create({ url: API_BASE });
@@ -33,6 +35,21 @@ async function init() {
     summaryVal.textContent = "非外部網頁，已略過掃描。";
     return;
   }
+
+  analyzePageBtn.onclick = async () => {
+    if (!confirm("只送頁面標題、密碼欄數量、表單目的網域及催促訊號；不會送頁面全文或輸入值。允許送往雲端 AI？")) return;
+    analyzePageBtn.disabled = true;
+    try {
+      const structure = await chrome.tabs.sendMessage(tab.id, { type: "AEGIS_GET_PAGE_STRUCTURE" });
+      const response = await fetch(`${API_BASE}/api/assistant/chat`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: "分析這個網站的頁面結構，說明它希望訪客做什麼以及風險。", page_context: structure, cloud_consent: true }),
+      });
+      const result = await response.json();
+      pageAnalysis.textContent = result.reply || result.detail || "AI 暫時無法使用。";
+    } catch { pageAnalysis.textContent = "AI 暫時無法使用；網址規則防護仍正常。"; }
+    finally { analyzePageBtn.disabled = false; }
+  };
 
   try {
     const res = await fetch(`${API_BASE}/api/guard/url`, {

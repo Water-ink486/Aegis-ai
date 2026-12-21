@@ -84,6 +84,11 @@
                 <small data-i18n="drop_sub">上限 25MB，可安心測試隔離與還原</small>
                 <input type="file" id="fileUploadInput" hidden />
               </label>
+              <div class="row gap-xs wrap mt-sm">
+                <input id="scriptAnalysisInput" type="file" hidden accept=".ps1,.bat,.js,.vbs" />
+                <button class="btn btn-ghost" id="scriptAnalysisBtn">說明腳本行為（需確認雲端傳送）</button>
+              </div>
+              <div id="scriptAnalysisResult" class="alert alert-ok hidden mt-sm"></div>
               <div class="label-sm mt-md" data-i18n="demo_samples">快速 Demo 測試樣本</div>
               <div id="sampleList" class="stack-xs mt-xs"></div>
             </div>
@@ -136,6 +141,8 @@
             <a class="btn btn-ghost" href="/api/reports/export?format=markdown" download data-i18n="btn_export">匯出報告</a>
             <button class="btn btn-ghost" id="weeklySummaryBtn">本週摘要</button>
             <button class="btn btn-ghost" id="dailySummaryBtn">今日摘要</button>
+            <button class="btn btn-ghost" id="triageBtn">事件分診 / 今日待辦</button>
+            <button class="btn btn-ghost" id="trustSuggestionsBtn">個人化信任建議</button>
             <button class="btn btn-ghost" id="resetDemoBtn" data-i18n="btn_reset">清空測試紀錄</button>
           </div>
         </div>

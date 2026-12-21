@@ -28,6 +28,8 @@ Scan results can include separate plain-language, large-text senior, and technic
 
 Rule suggestions are evaluated against built-in benign email examples and scam examples. Suggestions that match benign examples or fail the scam sample check are rejected; matching rules become active on subsequent email scans only after human approval.
 
+Script explanation is available for `.ps1`, `.bat`, `.js`, and `.vbs` files. The user must confirm cloud analysis; content is read as text, common PII is redacted, and the script is never executed. Chat also asks before each cloud request and uses local fallback when declined. Browser page analysis is opt-in and sends only a page title, password-field count, form destination hostnames, countdown presence, and pressure-language flag. The browser's speech synthesis reads the senior explanation locally.
+
 ---
 
 ## Quick Start (Zero Build Required!)

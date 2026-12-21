@@ -529,7 +529,7 @@ function renderAudienceExplanations(inc) {
     <summary><span>${state.lang === "zh" ? "不同版本的說明" : "Explanations for different readers"}</span><span class="chev">▾</span></summary>
     <div class="stack-sm mt-sm">
       ${x.general ? `<p><strong>${state.lang === "zh" ? "一般使用者" : "Everyone"}：</strong>${esc(x.general)}</p>` : ""}
-      ${x.senior ? `<section style="font-size:18px;line-height:1.7"><strong>${state.lang === "zh" ? "長輩版" : "Large text"}：</strong>${esc(x.senior)}${(x.senior_steps || []).length ? `<ol>${x.senior_steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>` : ""}</section>` : ""}
+      ${x.senior ? `<section style="font-size:18px;line-height:1.7"><strong>${state.lang === "zh" ? "長輩版" : "Large text"}：</strong>${esc(x.senior)}${(x.senior_steps || []).length ? `<ol>${x.senior_steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>` : ""}<button class="btn btn-ghost" data-speak="${esc(x.senior)}">🔊 ${state.lang === "zh" ? "朗讀" : "Read aloud"}</button></section>` : ""}
       ${x.technical ? `<p class="list-sub"><strong>IT：</strong>${esc(x.technical)}</p>` : ""}
     </div>
   </details>`;
@@ -801,6 +801,7 @@ async function openAssistant(inc) {
 async function sendAssistant(text) {
   const content = text.trim();
   if (!content) return;
+  const cloudConsent = confirm("對話內容與事件摘要會先遮罩常見個資，再送到雲端 AI。按「取消」只使用本機規則助理。允許送出？");
   $("#assistantInput").value = "";
   const box = $("#assistantMessages");
   box.insertAdjacentHTML("beforeend", `<div class="msg msg-user anim-rise">${esc(content)}</div>`);
@@ -811,10 +812,16 @@ async function sendAssistant(text) {
   box.scrollTop = box.scrollHeight;
 
   try {
+    if (/(這週.*(網站|網址)|本週.*(網站|網址)|寄件人.*(幾封|多少)|sender.*how many|this week.*(site|website))/i.test(content)) {
+      const local = await api("/api/assistant/read-only-query", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: content }) });
+      typing.remove();
+      box.insertAdjacentHTML("beforeend", `<div class="msg msg-ai">${esc(local.answer)}</div>`);
+      return;
+    }
     const res = await api("/api/assistant/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message: content, incident_id: state.assistantIncident?.id || null }),
+      body: JSON.stringify({ message: content, incident_id: state.assistantIncident?.id || null, cloud_consent: cloudConsent }),
     });
     typing.remove();
     const bubble = document.createElement("div");
@@ -858,6 +865,19 @@ $("#weeklySummaryBtn").textContent = t("weekly_summary");
 $("#weeklySummaryBtn").onclick = () => showPeriodSummary("week").catch((err) => showAlert($("#historyError"), err.message, false));
 $("#dailySummaryBtn").textContent = t("daily_summary");
 $("#dailySummaryBtn").onclick = () => showPeriodSummary("day").catch((err) => showAlert($("#historyError"), err.message, false));
+$("#triageBtn").onclick = async () => {
+  try {
+    const result = await api("/api/reports/triage");
+    const priorities = result.priorities.map((x, i) => `${i + 1}. ${x.target} (${x.score}) — ${x.reason}`).join("\n");
+    showAlert($("#historyMessage"), `${priorities || "目前沒有高優先未處理事件。"}\n今日待辦：${result.todo.join("；")}`, true);
+  } catch (err) { showAlert($("#historyError"), err.message, false); }
+};
+$("#trustSuggestionsBtn").onclick = async () => {
+  try {
+    const items = await api("/api/reports/trust-suggestions");
+    showAlert($("#historyMessage"), items.length ? `信任建議（尚未套用）：${items.map((x) => `${x.domain} (${x.false_positive_count} 次誤報)`).join("、")}` : "目前沒有符合條件的信任建議；系統未變更白名單。", true);
+  } catch (err) { showAlert($("#historyError"), err.message, false); }
+};
 $("#closeSettingsBtn").onclick = () => $("#settingsModal").classList.add("hidden");
 $("#saveSettingsBtn").onclick = async () => {
   const domains = $("#settingAllowlist").value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
@@ -894,6 +914,30 @@ $("#fileUploadInput").onchange = (e) => {
   form.append("file", f);
   runScan(() => api("/api/scan/file", { method: "POST", body: form }));
 };
+$("#scriptAnalysisBtn").onclick = () => $("#scriptAnalysisInput").click();
+$("#scriptAnalysisInput").onchange = async (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  if (!confirm(`腳本文字（上限 120KB）會先遮罩常見個資，再送到雲端 AI 分析。系統不會執行腳本。要繼續嗎？`)) return;
+  const output = $("#scriptAnalysisResult");
+  output.classList.remove("hidden");
+  output.textContent = "分析中…";
+  try {
+    const content = await file.text();
+    const result = await api("/api/assistant/script-analysis", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ filename: file.name, content: content.slice(0, 120000), cloud_consent: true }) });
+    const a = result.analysis;
+    output.textContent = `${a.summary}\n下載：${(a.downloads || []).join("; ") || "未辨識"}\n設定變更：${(a.settings_changed || []).join("; ") || "未辨識"}\n連線目的地：${(a.destinations || []).join(", ") || "未辨識"}\n混淆：${a.obfuscation}\nProvider：${result.provider}；遮罩 ${result.pii_redacted_count} 項`;
+  } catch (err) { output.textContent = err.message; }
+  finally { e.target.value = ""; }
+};
+document.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-speak]");
+  if (!button || !window.speechSynthesis) return;
+  window.speechSynthesis.cancel();
+  const utterance = new SpeechSynthesisUtterance(button.dataset.speak);
+  utterance.lang = state.lang === "zh" ? "zh-TW" : "en-US";
+  window.speechSynthesis.speak(utterance);
+});
 $("#presetPhishUrl").onclick = () => ($("#urlInput").value = "http://xn--microsft-login.zip/verify/account?password=1");
 $("#presetSafeUrl").onclick = () => ($("#urlInput").value = "https://github.com/explore");
 $("#scanUrlBtn").onclick = () => {

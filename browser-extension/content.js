@@ -343,6 +343,23 @@
     }
   });
 
+  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (msg?.type !== "AEGIS_GET_PAGE_STRUCTURE") return;
+    const forms = Array.from(document.forms).slice(0, 20).map((form) => {
+      try { return new URL(form.action || location.href, location.href).hostname; } catch { return "unknown"; }
+    });
+    const text = (document.body?.innerText || "").slice(0, 8000).toLowerCase();
+    sendResponse({
+      host: location.hostname,
+      title: document.title.slice(0, 160),
+      password_fields: document.querySelectorAll('input[type="password"]').length,
+      form_destinations: [...new Set(forms)],
+      countdown_present: !!document.querySelector("[id*=countdown i],[class*=countdown i],time[datetime]") || /\b\d+\s*(seconds?|minutes?) left\b/i.test(text),
+      pressure_language: /account (suspended|locked)|act now|verify immediately|limited time|帳號(?:即將)?停用|立即驗證/.test(text),
+    });
+    return true;
+  });
+
   chrome.runtime.sendMessage(
     { type: "AEGIS_GET_PAGE_STATUS", url: location.href },
     (resp) => {

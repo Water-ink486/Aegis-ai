@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import json
 import uuid
+import re
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlparse
 from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi.responses import JSONResponse, PlainTextResponse
 
@@ -19,13 +21,26 @@ from app.schemas import (
     RuleSuggestionResponse,
     RuleSuggestionReviewRequest,
     PeriodSummaryResponse,
+    ScriptAnalysisRequest,
+    ScriptAnalysisResponse,
 )
-from app.services.brain import answer_security_question, suggest_detection_rule, summarize_incident_period
+from app.services.brain import answer_security_question, suggest_detection_rule, summarize_incident_period, explain_script
 from app.services.incident_service import get_incident_by_id, list_incidents
 from app.services.memory import find_similar_incidents
 from app.services.quarantine import quarantine_file
 
 router = APIRouter(prefix="/api", tags=["incidents"])
+
+
+@router.post("/assistant/script-analysis", response_model=ScriptAnalysisResponse)
+def analyze_script(payload: ScriptAnalysisRequest) -> ScriptAnalysisResponse:
+    if not payload.cloud_consent:
+        raise HTTPException(status_code=403, detail="請先明確同意將遮罩後的腳本文字送往雲端分析。")
+    suffix = payload.filename.rsplit(".", 1)[-1].lower() if "." in payload.filename else ""
+    if suffix not in {"ps1", "bat", "js", "vbs"}:
+        raise HTTPException(status_code=415, detail="僅支援 .ps1、.bat、.js、.vbs 文字腳本。")
+    analysis, provider, redacted = explain_script(payload.filename, payload.content)
+    return ScriptAnalysisResponse(analysis=analysis, provider=provider, pii_redacted_count=redacted)
 
 
 @router.post("/demo/reset")
@@ -157,6 +172,55 @@ def summarize_report(period: str = Query(default="week", pattern="^(day|week)$")
     ]
     summary, provider = summarize_incident_period("最近一天" if period == "day" else "最近一週", counts, events)
     return PeriodSummaryResponse(period=period, total=len(items), risk_counts=counts, summary=summary, provider=provider)
+
+
+@router.get("/reports/triage")
+def triage_report() -> dict:
+    open_items = [x for x in list_incidents(status="open", limit=200) if x.final_score >= 20]
+    open_items.sort(key=lambda x: (x.final_score, x.created_at), reverse=True)
+    return {"priorities": [{"id": x.id, "target": x.target_label, "score": x.final_score,
+        "reason": (x.threat_reasons[0] if x.threat_reasons else "風險分數較高")}
+        for x in open_items[:3]], "todo": ["先處理高風險事件", "不要點擊可疑連結或執行附件", "透過官方管道查證來源"]}
+
+
+@router.get("/reports/trust-suggestions")
+def trust_suggestions() -> list[dict]:
+    candidates: dict[str, int] = {}
+    for item in list_incidents(limit=200):
+        if item.user_feedback != "false_positive":
+            continue
+        host = urlparse(item.target_label if "://" in item.target_label else "https://" + item.target_label).hostname
+        if host and "." in host:
+            candidates[host.lower()] = candidates.get(host.lower(), 0) + 1
+    return [{"domain": host, "false_positive_count": count}
+            for host, count in sorted(candidates.items(), key=lambda pair: pair[1], reverse=True) if count >= 2][:10]
+
+
+@router.post("/assistant/read-only-query")
+def read_only_event_query(payload: AssistantChatRequest) -> dict:
+    question = payload.message.lower()
+    items = list_incidents(limit=200)
+    if any(word in question for word in ("寄件人", "sender", "幾封", "how many emails")):
+        match = re.search(r"[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}", payload.message, re.I)
+        if not match:
+            return {"answer": "請提供寄件者信箱，我只會比對本機事件紀錄。"}
+        email = match.group(0).lower()
+        with get_conn() as conn:
+            rows = conn.execute("SELECT metadata_json FROM incidents WHERE target_type='email'").fetchall()
+        count = sum(1 for row in rows if email in (json.loads(row["metadata_json"] or "{}").get("sender", "").lower()))
+        return {"answer": f"本機紀錄中找到此寄件者的 {count} 筆郵件事件。"}
+    if any(word in question for word in ("這週", "本週", "this week")) and any(word in question for word in ("網站", "網址", "site", "website")):
+        cutoff = datetime.now(timezone.utc) - timedelta(days=7)
+        hosts = []
+        for item in items:
+            try:
+                created = datetime.fromisoformat(item.created_at.replace("Z", "+00:00"))
+                if item.target_type == "url" and created >= cutoff and item.final_score >= 40:
+                    hosts.append(item.target_label)
+            except ValueError:
+                continue
+        return {"answer": "本週警示網站：" + ("、".join(hosts[:20]) if hosts else "沒有符合的事件紀錄")}
+    return {"answer": "目前只支援查詢本週遭警示的網站，以及指定寄件者的事件數。"}
 
 
 @router.post("/incidents/{incident_id}/action", response_model=IncidentDetailResponse)
@@ -406,6 +470,9 @@ def chat_with_assistant(payload: AssistantChatRequest) -> AssistantChatResponse:
                 else ["目前未發現明顯釣魚特徵，可正常瀏覽。"]
             ),
             "status": "open",
+            "page_structure": {key: ctx.get(key) for key in (
+                "password_fields", "form_destinations", "countdown_present", "pressure_language"
+            )},
         }
     with get_conn() as conn:
         if payload.incident_id:
@@ -418,7 +485,7 @@ def chat_with_assistant(payload: AssistantChatRequest) -> AssistantChatResponse:
                 "SELECT role, content FROM chat_messages WHERE incident_id IS NULL ORDER BY id DESC LIMIT 8"
             ).fetchall()
     history = [{"role": row["role"], "content": row["content"]} for row in reversed(history_rows)]
-    reply, provider = answer_security_question(payload.message, incident_ctx, history)
+    reply, provider = answer_security_question(payload.message, incident_ctx, history, allow_remote=payload.cloud_consent)
     now = utc_now_iso()
     with get_conn() as conn:
         conn.execute(

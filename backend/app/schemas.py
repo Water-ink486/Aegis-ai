@@ -156,10 +156,32 @@ class SummaryNarrative(BaseModel):
     summary: str = Field(min_length=1, max_length=1600)
 
 
+class ScriptAnalysisRequest(BaseModel):
+    filename: str = Field(min_length=1, max_length=260)
+    content: str = Field(min_length=1, max_length=120000)
+    cloud_consent: bool = False
+
+
+class ScriptBehavior(BaseModel):
+    summary: str = Field(min_length=1, max_length=1200)
+    downloads: list[str] = Field(default_factory=list, max_length=10)
+    settings_changed: list[str] = Field(default_factory=list, max_length=10)
+    destinations: list[str] = Field(default_factory=list, max_length=10)
+    obfuscation: str = Field(default="未發現明顯混淆", max_length=500)
+    evidence: list[str] = Field(default_factory=list, max_length=5)
+
+
+class ScriptAnalysisResponse(BaseModel):
+    analysis: ScriptBehavior
+    provider: str
+    pii_redacted_count: int = 0
+
+
 class AssistantChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
     incident_id: str | None = None
     page_context: dict[str, Any] | None = None
+    cloud_consent: bool = False
 
 
 class AssistantChatResponse(BaseModel):
