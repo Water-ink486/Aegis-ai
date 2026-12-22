@@ -85,8 +85,47 @@ def test_image_ocr_text_is_analyzed_for_prompt_injection(monkeypatch):
     )
     result = file_scanner.scan_file_bytes("offer.png", b"\x89PNG\x0d\x0a\x1a\x0a" + b"fake-image")
     assert result.prompt_injection is True
-    assert any(item.rule_id == "OCR_PROMPT_INJECTION" for item in result.evidence)
+    assert any(item.rule_id == "OCR_EMAIL_PROMPT_INJECTION" for item in result.evidence)
     assert result.metadata["ocr"]["available"] is True
+
+
+def test_image_ocr_receives_complete_image_and_checks_scam_text(monkeypatch):
+    import app.services.scanner.file_scanner as file_scanner
+
+    image = b"\x89PNG\r\n\x1a\n" + b"x" * 700_000
+    received: list[bytes] = []
+
+    def fake_ocr(_filename, data):
+        received.append(data)
+        text = "Remote job offer! Pay registration fee and contact us on WhatsApp."
+        return {"available": True, "engine": "test-ocr", "text": text, "char_count": len(text)}
+
+    monkeypatch.setattr(file_scanner, "extract_text_from_image", fake_ocr)
+    result = file_scanner.scan_file_bytes("offer.png", image)
+    assert received == [image]
+    assert any("FAKE_OFFER" in item.rule_id for item in result.evidence)
+    assert any("OFF_PLATFORM" in item.rule_id for item in result.evidence)
+
+
+def test_uploaded_image_path_passes_complete_image_to_ocr(monkeypatch, tmp_path):
+    import app.services.scanner.file_scanner as file_scanner
+
+    image = b"\x89PNG\r\n\x1a\n" + b"x" * 700_000
+    image_path = tmp_path / "screenshot.png"
+    image_path.write_bytes(image)
+    received: list[bytes] = []
+    monkeypatch.setattr(
+        file_scanner,
+        "extract_text_from_image",
+        lambda _filename, data: received.append(data) or {
+            "available": True,
+            "engine": "test-ocr",
+            "text": "No suspicious text.",
+            "char_count": 19,
+        },
+    )
+    file_scanner.scan_file_path(image_path)
+    assert received == [image]
 
 
 def test_eml_headers_are_parsed():

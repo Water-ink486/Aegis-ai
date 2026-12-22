@@ -177,7 +177,6 @@ body {
 }
 
 .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
-.grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
 .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
 .grid-scan { display: grid; grid-template-columns: 5fr 7fr; gap: 18px; }
 .grid-history { display: grid; grid-template-columns: 2fr 3fr; gap: 18px; }
@@ -282,8 +281,6 @@ textarea.input { resize: vertical; line-height: 1.6; }
 
 .stat-label { font-size: 12.5px; color: var(--muted); font-weight: 500; }
 .stat-value { margin-top: 8px; font-family: var(--mono); font-size: 30px; font-weight: 700; color: var(--text-strong); }
-.visual-kpi-status { margin-top: 10px; font-size: 15px; font-weight: 750; line-height: 1.25; }
-.visual-kpi-sub { margin-top: 7px; font-size: 11.5px; color: var(--muted); line-height: 1.45; }
 
 /* Lists */
 .list-item {
@@ -361,6 +358,12 @@ details.tech-box .ev-row { background: var(--surface); }
 .drop-icon { font-size: 26px; color: var(--accent); }
 .dropzone strong { color: var(--text-strong); font-size: 14px; }
 .dropzone small { font-size: 12px; color: var(--muted); }
+.image-scan-note { display: flex; align-items: flex-start; gap: 10px; padding: 11px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-alt); }
+.image-scan-icon { display: grid; width: 30px; height: 30px; flex: 0 0 30px; place-items: center; border-radius: 9px; color: var(--accent); background: var(--accent-soft); font-size: 18px; }
+.image-scan-copy { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 2px; }
+.image-scan-copy strong { color: var(--text-strong); font-size: 12px; }
+.image-scan-copy small { color: var(--muted); font-size: 11px; line-height: 1.45; }
+.image-scan-copy .image-scan-privacy { opacity: .8; }
 
 .empty-box {
   border: 1px dashed var(--border-strong); border-radius: 14px;
@@ -733,5 +736,9 @@ body::after {
   .topbar-inner { padding: 12px 16px; }
   .main-wrap { padding: 20px 16px 36px; }
   .card { padding: 18px; }
-  .grid-3, .grid-4, .grid-2, .grid-scan, .grid-history { grid-template-columns: 1fr; }
+  .grid-3, .grid-2, .grid-scan, .grid-history { grid-template-columns: 1fr; }
+}
+@media (max-width: 560px) {
+  .image-scan-note { flex-wrap: wrap; }
+  .image-scan-note .badge { margin-left: 40px; }
 }

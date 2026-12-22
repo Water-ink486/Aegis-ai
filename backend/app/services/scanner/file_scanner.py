@@ -14,10 +14,12 @@ from pathlib import Path
 from app.schemas import EvidenceItem, ScanResultEvidence
 from app.services.scanner.qr_scanner import extract_qr_urls_from_bytes
 from app.services.scanner.ocr_scanner import extract_text_from_image, is_image_filename
+from app.services.scanner.email_scanner import scan_email
 from app.services.scanner.text_norm import detect_obfuscation, detect_prompt_injection
 from app.services.scanner.url_scanner import scan_url
 
 EICAR_SHA256 = "275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f"
+MAX_IMAGE_ANALYSIS_BYTES = 25 * 1024 * 1024
 
 EXECUTABLE_EXTENSIONS = {
     ".exe", ".dll", ".scr", ".bat", ".cmd", ".ps1", ".vbs", ".vbe",
@@ -175,6 +177,7 @@ def _analyze_file_core(
     head_bytes: bytes,
     file_path: str | None,
     zip_source,
+    image_bytes: bytes | None = None,
 ) -> ScanResultEvidence:
     evidence: list[EvidenceItem] = []
     lower_name = filename.lower()
@@ -330,34 +333,24 @@ def _analyze_file_core(
 
     ocr_result: dict[str, object] = {"available": False, "engine": "not-an-image", "text": "", "char_count": 0}
     if is_image_filename(filename):
-        ocr_result = extract_text_from_image(filename, head_bytes)
+        if image_bytes is not None:
+            ocr_result = extract_text_from_image(filename, image_bytes)
+        elif size > MAX_IMAGE_ANALYSIS_BYTES:
+            ocr_result["engine"] = "image-too-large"
         ocr_text = str(ocr_result.get("text") or "")
         if ocr_text:
             sample_text = f"{sample_text}\n{ocr_text}"
-            for rule_id, pattern, weight, title, detail in SUSPICIOUS_PATTERNS:
-                if re.search(pattern, ocr_text):
-                    evidence.append(
-                        EvidenceItem(
-                            rule_id=f"OCR_{rule_id}",
-                            category="image_text",
-                            severity="critical" if weight >= 50 else "high" if weight >= 32 else "medium",
-                            weight=max(12, weight - 8),
-                            title=f"OCR 圖片文字：{title}",
-                            detail=f"影像文字經 OCR 辨識後偵測到可疑特徵。{detail}",
-                        )
-                    )
-
-            pi_hit, _ = detect_prompt_injection(ocr_text)
-            if pi_hit:
-                prompt_injection = True
+            text_scan = scan_email(subject=filename, sender="", body=ocr_text)
+            prompt_injection = prompt_injection or text_scan.prompt_injection
+            for item in text_scan.evidence:
                 evidence.append(
                     EvidenceItem(
-                        rule_id="OCR_PROMPT_INJECTION",
+                        rule_id=f"OCR_{item.rule_id}",
                         category="image_text",
-                        severity="critical",
-                        weight=45,
-                        title="圖片文字包含 Prompt Injection",
-                        detail="影像內的文字試圖操控 AI 分析結果或偽造安全評分。",
+                        severity=item.severity,
+                        weight=round(item.weight * 0.75),
+                        title=f"OCR 圖片文字：{item.title}",
+                        detail=f"影像文字經 OCR 辨識後偵測到可疑特徵。{item.detail}",
                     )
                 )
 
@@ -373,7 +366,7 @@ def _analyze_file_core(
             )
 
     # 8. QR Code phishing inspection for images (if OpenCV available)
-    qr_urls = extract_qr_urls_from_bytes(filename, head_bytes)
+    qr_urls = extract_qr_urls_from_bytes(filename, image_bytes or head_bytes)
     for qr_url in qr_urls[:2]:
         qr_res = scan_url(qr_url)
         evidence.append(
@@ -496,6 +489,7 @@ def scan_file_bytes(filename: str, data: bytes, *, file_path: str | None = None)
         head_bytes=data[:512_000],
         file_path=file_path,
         zip_source=io.BytesIO(data) if data[:2] == b"PK" else None,
+        image_bytes=data if is_image_filename(filename) and len(data) <= MAX_IMAGE_ANALYSIS_BYTES else None,
     )
 
 
@@ -515,6 +509,9 @@ def scan_file_path(path: Path) -> ScanResultEvidence:
 
     head_bytes = b"".join(head_chunks)
     size = path.stat().st_size
+    image_bytes = None
+    if is_image_filename(path.name) and size <= MAX_IMAGE_ANALYSIS_BYTES:
+        image_bytes = path.read_bytes()
     return _analyze_file_core(
         filename=path.name,
         sha256=h.hexdigest(),
@@ -522,4 +519,5 @@ def scan_file_path(path: Path) -> ScanResultEvidence:
         head_bytes=head_bytes,
         file_path=str(path.resolve()),
         zip_source=path if head_bytes[:2] == b"PK" else None,
+        image_bytes=image_bytes,
     )

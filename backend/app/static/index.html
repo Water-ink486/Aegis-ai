@@ -84,6 +84,15 @@
                 <small data-i18n="drop_sub">上限 25MB；支援一般檔案、圖片 OCR 與 QR 掃描</small>
                 <input type="file" id="fileUploadInput" hidden accept=".txt,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.zip,.rar,.png,.jpg,.jpeg,.bmp,.webp,.gif,.tif,.tiff,.ps1,.bat,.js,.vbs,.exe,.dll" />
               </label>
+              <div class="image-scan-note mt-sm">
+                <span class="image-scan-icon" aria-hidden="true">▧</span>
+                <div class="image-scan-copy">
+                  <strong data-i18n="image_scan_title">圖片截圖掃描</strong>
+                  <small data-i18n="image_scan_help">上傳 PNG / JPG，檢查圖片文字中的詐騙訊息、可疑網址與 QR Code。</small>
+                  <small class="image-scan-privacy" data-i18n="image_scan_privacy">OCR 在本機辨識；雲端 AI 僅依「防護設定」的同意狀態使用。</small>
+                </div>
+                <span id="ocrStatus" class="badge st-open" data-i18n="ocr_checking">檢查 OCR…</span>
+              </div>
               <div class="row gap-xs wrap mt-sm">
                 <input id="scriptAnalysisInput" type="file" hidden accept=".ps1,.bat,.js,.vbs" />
                 <button class="btn btn-ghost" id="scriptAnalysisBtn" data-i18n="script_analysis_btn">說明腳本行為（需確認雲端傳送）</button>
