@@ -218,6 +218,7 @@ def _call_openai_compat(
     timeout: float = 10.0,
     retry_timeouts: bool = True,
     max_tokens: int | None = None,
+    response_format: dict[str, Any] | None = None,
 ) -> str:
     global _cb_failures, _cb_open_until
     now = time.monotonic()
@@ -242,8 +243,14 @@ def _call_openai_compat(
         "messages": messages,
         "temperature": 0.1,
     }
+    # GLM 5.2 can spend a small output budget entirely on hidden reasoning.
+    # These calls need concise structured results, so reserve tokens for the answer.
+    if "adaptionlabs.ai" in base_url.casefold() and model.casefold().startswith("glm-5.2"):
+        payload["reasoning_effort"] = "none"
     if max_tokens is not None:
         payload["max_tokens"] = max_tokens
+    if response_format is not None:
+        payload["response_format"] = response_format
 
     last_exc: Exception | None = None
     with _llm_semaphore:
@@ -256,7 +263,16 @@ def _call_openai_compat(
                 with _cb_lock:
                     _cb_failures = 0
                     _cb_open_until = 0.0
-                return data["choices"][0]["message"]["content"]
+                choices = data.get("choices")
+                if not isinstance(choices, list) or not choices:
+                    raise ValueError("LLM response contained no choices")
+                choice = choices[0]
+                message = choice.get("message") if isinstance(choice, dict) else None
+                content = message.get("content") if isinstance(message, dict) else None
+                if not isinstance(content, str) or not content.strip():
+                    finish_reason = choice.get("finish_reason", "unknown") if isinstance(choice, dict) else "unknown"
+                    raise ValueError(f"LLM response contained no text content (finish_reason={finish_reason})")
+                return content
             except Exception as exc:
                 last_exc = exc
                 should_retry = attempt == 0 and (retry_timeouts or not isinstance(exc, httpx.TimeoutException))
@@ -425,6 +441,7 @@ def analyze_evidence(
             timeout=timeout_sec,
             retry_timeouts=False,
             max_tokens=900,
+            response_format={"type": "json_object"},
         )
         parsed = _extract_json_object(raw)
         result = AIAnalysisResult.model_validate(parsed)
