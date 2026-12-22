@@ -8,7 +8,7 @@ from email.utils import parseaddr
 from urllib.parse import urlparse
 
 from app.schemas import EvidenceItem, ScanResultEvidence
-from app.services.scanner.text_norm import detect_prompt_injection
+from app.services.scanner.text_norm import detect_obfuscation, detect_prompt_injection
 from app.services.custom_rules import active_email_rules
 from app.services.scanner.url_scanner import scan_url
 
@@ -92,6 +92,19 @@ def scan_email(
 
     combined = f"{subject}\n{sender}\n{body}"
     evidence: list[EvidenceItem] = []
+
+    obfuscation_findings = detect_obfuscation(combined)
+    if obfuscation_findings:
+        evidence.append(
+            EvidenceItem(
+                rule_id="TEXT_STEALTH_OBFUSCATION",
+                category="ai_security",
+                severity="high",
+                weight=32,
+                title="偵測到文字混淆或方向控制特徵",
+                detail="偵測內容：" + "、".join(obfuscation_findings) + "。這可能用來隱藏 Prompt Injection 或偽造顯示方向。",
+            )
+        )
 
     for custom_rule in active_email_rules():
         pattern = custom_rule["pattern"]

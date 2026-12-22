@@ -13,7 +13,8 @@ from pathlib import Path
 
 from app.schemas import EvidenceItem, ScanResultEvidence
 from app.services.scanner.qr_scanner import extract_qr_urls_from_bytes
-from app.services.scanner.text_norm import detect_prompt_injection
+from app.services.scanner.ocr_scanner import extract_text_from_image, is_image_filename
+from app.services.scanner.text_norm import detect_obfuscation, detect_prompt_injection
 from app.services.scanner.url_scanner import scan_url
 
 EICAR_SHA256 = "275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f"
@@ -314,6 +315,63 @@ def _analyze_file_core(
             )
         )
 
+    obfuscation_findings = detect_obfuscation(sample_text)
+    if obfuscation_findings:
+        evidence.append(
+            EvidenceItem(
+                rule_id="TEXT_STEALTH_OBFUSCATION",
+                category="ai_security",
+                severity="high",
+                weight=32,
+                title="偵測到文字混淆或方向控制特徵",
+                detail="偵測內容：" + "、".join(obfuscation_findings) + "。這可能用來隱藏 Prompt Injection 或偽造副檔名顯示方向。",
+            )
+        )
+
+    ocr_result: dict[str, object] = {"available": False, "engine": "not-an-image", "text": "", "char_count": 0}
+    if is_image_filename(filename):
+        ocr_result = extract_text_from_image(filename, head_bytes)
+        ocr_text = str(ocr_result.get("text") or "")
+        if ocr_text:
+            sample_text = f"{sample_text}\n{ocr_text}"
+            for rule_id, pattern, weight, title, detail in SUSPICIOUS_PATTERNS:
+                if re.search(pattern, ocr_text):
+                    evidence.append(
+                        EvidenceItem(
+                            rule_id=f"OCR_{rule_id}",
+                            category="image_text",
+                            severity="critical" if weight >= 50 else "high" if weight >= 32 else "medium",
+                            weight=max(12, weight - 8),
+                            title=f"OCR 圖片文字：{title}",
+                            detail=f"影像文字經 OCR 辨識後偵測到可疑特徵。{detail}",
+                        )
+                    )
+
+            pi_hit, _ = detect_prompt_injection(ocr_text)
+            if pi_hit:
+                prompt_injection = True
+                evidence.append(
+                    EvidenceItem(
+                        rule_id="OCR_PROMPT_INJECTION",
+                        category="image_text",
+                        severity="critical",
+                        weight=45,
+                        title="圖片文字包含 Prompt Injection",
+                        detail="影像內的文字試圖操控 AI 分析結果或偽造安全評分。",
+                    )
+                )
+
+            evidence.append(
+                EvidenceItem(
+                    rule_id="OCR_TEXT_EXTRACTED",
+                    category="image_text",
+                    severity="info",
+                    weight=0,
+                    title="已從圖片擷取文字並進行靜態分析",
+                    detail=f"引擎：{ocr_result.get('engine')}；共辨識 {ocr_result.get('char_count')} 個字元。",
+                )
+            )
+
     # 8. QR Code phishing inspection for images (if OpenCV available)
     qr_urls = extract_qr_urls_from_bytes(filename, head_bytes)
     for qr_url in qr_urls[:2]:
@@ -409,6 +467,12 @@ def _analyze_file_core(
         metadata["authenticode_status"] = signature_meta.get("Status", "")
     if qr_urls:
         metadata["qr_urls"] = qr_urls
+    if is_image_filename(filename):
+        metadata["ocr"] = {
+            "available": bool(ocr_result.get("available")),
+            "engine": str(ocr_result.get("engine") or "unavailable"),
+            "char_count": int(ocr_result.get("char_count") or 0),
+        }
 
     return ScanResultEvidence(
         target_type="file",

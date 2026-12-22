@@ -141,7 +141,7 @@ cd backend
 |---|---:|
 | Benign Accuracy (False Positive Rate) | **4/4 (0% FP)** |
 | Threat Detection Rate (files, URLs, fake offers) | **7/7 (100%)** |
-| Prompt Injection Block Rate (EN & ZH vs. hijacked LLM) | **4/4 (100%)** |
+| Prompt Injection Block Rate (EN, ZH & encoding variants vs. hijacked LLM) | **7/7 (100%)** |
 
 > Running the benchmark caught a real calibration bug: an MZ executable disguised as `.txt` initially scored `60` (Medium). Raising `MAGIC_MZ_MISMATCH` to `75` guarantees High-risk interception.
 

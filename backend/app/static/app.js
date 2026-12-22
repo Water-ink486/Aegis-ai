@@ -11,7 +11,7 @@ const I18N = {
     tab_url: "網址",
     tab_msg: "郵件 / 訊息",
     drop_title: "點這裡上傳檔案",
-    drop_sub: "上限 25MB，可安心測試隔離與還原",
+    drop_sub: "上限 25MB；支援一般檔案、圖片 OCR 與 QR 掃描",
     demo_samples: "快速 Demo 測試樣本",
     preset_phish_url: "釣魚網址範例",
     preset_safe_url: "正常網址範例",
@@ -79,6 +79,10 @@ const I18N = {
     kpi_open: "待處理高風險",
     kpi_vault: "已隔離檔案",
     kpi_web: "網頁自動檢測",
+    kpi_visual: "視覺威脅辨識",
+    visual_ready: "OCR 已就緒",
+    visual_optional: "OCR 可選增強",
+    visual_desc: "圖片文字、螢幕詐騙截圖與 QR",
     sys_checks: "電腦安全檢查（唯讀）",
     recent_events: "最近事件",
     no_events: "還沒有掃描紀錄，按「立即掃描」試試看！",
@@ -124,7 +128,7 @@ const I18N = {
     tab_url: "URL",
     tab_msg: "Email / Chat",
     drop_title: "Click to upload a file",
-    drop_sub: "Up to 25MB — safe sandbox for quarantine & restore tests",
+    drop_sub: "Up to 25MB; supports files, image OCR, and QR scanning",
     demo_samples: "Quick Demo Samples",
     preset_phish_url: "Phishing URL sample",
     preset_safe_url: "Safe URL sample",
@@ -191,6 +195,10 @@ const I18N = {
     kpi_open: "Open High Risk",
     kpi_vault: "Quarantined",
     kpi_web: "Webpages Checked",
+    kpi_visual: "Visual Threat Intelligence",
+    visual_ready: "OCR Ready",
+    visual_optional: "OCR Optional",
+    visual_desc: "Image text, scam screenshots, and QR",
     sys_checks: "Host Security Checks (Read-Only)",
     recent_events: "Recent Events",
     no_events: "No scans yet. Click \"Scan Now\" to try a harmless sample!",
@@ -393,12 +401,13 @@ function localizeFallbackIncident(inc) {
 
 /* ---------- OVERVIEW ---------- */
 async function loadDashboard(refresh = false) {
-  const [data, guard, daily, cfg, analytics] = await Promise.all([
+  const [data, guard, daily, cfg, analytics, health] = await Promise.all([
     api(refresh ? "/api/dashboard/refresh" : "/api/dashboard", refresh ? { method: "POST" } : {}),
     api("/api/guard/status").catch(() => ({ checked_urls: 0, blocked_urls: 0 })),
     api("/api/review/daily").catch(() => ({ files_today: 0, urls_today: 0, threats_today: 0, summary: "", pending_suggestions: [] })),
     api("/api/settings").catch(() => ({ watch_folders: [], cloud_ai_consent: false, response_mode: "notify" })),
     api("/api/reports/analytics").catch(() => ({ window_days: 14, total_events: 0, open_events: 0, high_risk_open: 0, risk_counts: {}, type_counts: {}, daily: [], priority_items: [], ai_insight: "", provider: "rule_fallback" })),
+    api("/api/health").catch(() => ({ readiness: { checks: {} } })),
   ]);
   state.publicDemoMode = Boolean(data.public_demo_mode);
   const resetBtn = $("#resetDemoBtn");
@@ -548,7 +557,7 @@ async function loadDashboard(refresh = false) {
       </div>
     </div>
 
-    <div class="grid-3">
+    <div class="grid-4">
       <div class="card card-hover anim-rise d1">
         <div class="kpi-head"><span class="stat-label">${esc(t("kpi_web"))}</span><span class="kpi-icon accent">${SVG.globe}</span></div>
         <div id="kpiWebNum" class="stat-value" style="color:var(--accent)">0</div>
@@ -560,6 +569,16 @@ async function loadDashboard(refresh = false) {
       <div class="card card-hover anim-rise d3">
         <div class="kpi-head"><span class="stat-label">${esc(t("kpi_vault"))}</span><span class="kpi-icon violet">${SVG.lock}</span></div>
         <div id="kpiVaultNum" class="stat-value" style="color:var(--violet)">0</div>
+      </div>
+      <div class="card card-hover visual-kpi anim-rise d4">
+        <div class="kpi-head">
+          <span class="stat-label">${esc(t("kpi_visual"))}</span>
+          <span class="kpi-icon ${health.readiness?.checks?.ocr ? "good" : "violet"}">${health.readiness?.checks?.ocr ? "✓" : "◇"}</span>
+        </div>
+        <div class="visual-kpi-status ${health.readiness?.checks?.ocr ? "text-good" : "text-warn"}">
+          ${health.readiness?.checks?.ocr ? esc(t("visual_ready")) : esc(t("visual_optional"))}
+        </div>
+        <div class="visual-kpi-sub">${esc(t("visual_desc"))}</div>
       </div>
     </div>
 

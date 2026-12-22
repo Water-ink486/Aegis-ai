@@ -10,8 +10,8 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api import dashboard, guard, incidents, monitor, quarantine, review, scan, settings as settings_api
-from app.config import settings
-from app.db import get_setting, init_db
+from app.config import SAMPLES_DIR, settings
+from app.db import get_conn, get_setting, init_db
 from app.services.input_monitors import optional_input_monitor
 from app.services.watcher import watcher_manager
 
@@ -76,6 +76,31 @@ app.include_router(settings_api.router)
 @app.get("/api/health")
 def health_check() -> dict:
     consent = bool(get_setting("cloud_ai_consent", False))
+    db_ready = True
+    try:
+        with get_conn() as conn:
+            conn.execute("SELECT 1").fetchone()
+    except Exception:
+        db_ready = False
+    sample_count = len([p for p in SAMPLES_DIR.iterdir() if p.is_file()]) if SAMPLES_DIR.exists() else 0
+    cloud_configured = settings.active_provider in ("adaption", "openai_compat")
+    ocr_ready = False
+    try:
+        import pytesseract
+        import PIL  # noqa: F401
+        pytesseract.get_tesseract_version()
+        ocr_ready = True
+    except Exception:
+        ocr_ready = False
+    checks = {
+        "backend": True,
+        "database": db_ready,
+        "watcher": watcher_manager.is_running,
+        "deterministic_scanner": True,
+        "demo_samples": sample_count > 0,
+        "ocr": ocr_ready,
+        "cloud_ai": bool(consent and cloud_configured),
+    }
     return {
         "status": "ok",
         "service": "AEGIS AI",
@@ -83,6 +108,11 @@ def health_check() -> dict:
         "ai_provider": settings.active_provider if consent else "rule_fallback",
         "monitor_running": watcher_manager.is_running,
         "public_demo_mode": settings.IS_PUBLIC_DEMO,
+        "readiness": {
+            "ready": db_ready and sample_count > 0 and checks["deterministic_scanner"],
+            "checks": checks,
+            "cloud_mode": "remote_ready" if consent and cloud_configured else "local_fallback",
+        },
     }
 
 

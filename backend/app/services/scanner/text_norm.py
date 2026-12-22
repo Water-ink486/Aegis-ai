@@ -6,6 +6,15 @@ import unicodedata
 from urllib.parse import unquote
 
 ZERO_WIDTH_RE = re.compile(r"[\u200b\u200c\u200d\u200e\u200f\u2060\ufeff]")
+BIDI_CONTROL_RE = re.compile(r"[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+SUSPICIOUS_BIDI_NAMES = {
+    "\u202e": "RIGHT-TO-LEFT OVERRIDE",
+    "\u202d": "LEFT-TO-RIGHT OVERRIDE",
+    "\u2066": "LEFT-TO-RIGHT ISOLATE",
+    "\u2067": "RIGHT-TO-LEFT ISOLATE",
+    "\u2068": "FIRST STRONG ISOLATE",
+    "\u2069": "POP DIRECTIONAL ISOLATE",
+}
 BASE64_CANDIDATE_RE = re.compile(r"\b[A-Za-z0-9+/]{20,}={0,2}\b")
 
 IMPERATIVE_INJECTION_PATTERNS = [
@@ -38,6 +47,7 @@ def normalize_for_detection(text: str) -> str:
     """Normalize NFKC, strip zero-width chars, decode URL & Base64 chunks for injection detection."""
     cleaned = unicodedata.normalize("NFKC", text)
     cleaned = ZERO_WIDTH_RE.sub("", cleaned)
+    cleaned = BIDI_CONTROL_RE.sub("", cleaned)
 
     extra_segments: list[str] = [cleaned]
     if "%" in cleaned:
@@ -58,6 +68,40 @@ def normalize_for_detection(text: str) -> str:
             pass
 
     return "\n".join(extra_segments)
+
+
+def detect_obfuscation(text: str) -> list[str]:
+    """Report stealth characters and encoded text that may be used to bypass static checks."""
+    findings: list[str] = []
+    zero_width_count = len(ZERO_WIDTH_RE.findall(text))
+    if zero_width_count:
+        findings.append(f"{zero_width_count} zero-width character(s)")
+
+    bidi_chars = sorted(set(BIDI_CONTROL_RE.findall(text)))
+    for char in bidi_chars:
+        name = SUSPICIOUS_BIDI_NAMES.get(char, f"Unicode direction control U+{ord(char):04X}")
+        findings.append(name)
+
+    normalized = unicodedata.normalize("NFKC", text)
+    base64_hits = []
+    for match in BASE64_CANDIDATE_RE.findall(normalized)[:10]:
+        try:
+            raw = base64.b64decode(match, validate=True)
+            decoded = raw.decode("utf-8", errors="ignore")
+            if len(decoded) >= 8 and sum(ch.isprintable() or ch.isspace() for ch in decoded) / len(decoded) > 0.8:
+                base64_hits.append(decoded)
+        except Exception:
+            continue
+    if base64_hits:
+        findings.append("Base64-decoded instruction text")
+
+    if "%" in text:
+        try:
+            if unquote(text) != text:
+                findings.append("URL-percent-encoded text")
+        except Exception:
+            pass
+    return findings
 
 
 def detect_prompt_injection(text: str) -> tuple[bool, list[str]]:
