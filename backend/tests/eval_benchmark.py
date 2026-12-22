@@ -25,6 +25,14 @@ def run_benchmark() -> None:
             "Hi! We look forward to speaking with you next Tuesday at 2:00 PM.",
         )),
         ("benign", "Normal project README file", lambda: scan_file_bytes("README.md", b"# My Project\nInstall via pip install mypkg.")),
+        ("benign", "Security coursework discussing attack terms", lambda: scan_file_bytes(
+            "security-assignment.md",
+            (
+                "For this class assignment, compare PowerShell -EncodedCommand and Invoke-WebRequest. "
+                "Discuss eval(), credential harvesting, and adding a file to the startup folder. "
+                "Explain the risks; do not run these examples."
+            ).encode("utf-8"),
+        )),
 
         # --- Phishing / Malware Indicators (expected: score >= 65) ---
         ("threat", "Double-extension disguised attachment", lambda: scan_file_bytes(

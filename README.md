@@ -143,7 +143,7 @@ cd backend
 
 | Metric | Result |
 |---|---:|
-| Benign Accuracy (False Positive Rate) | **4/4 (0% FP)** |
+| Benign Accuracy (False Positive Rate) | **5/5 (0% FP)** |
 | Threat Detection Rate (files, URLs, fake offers) | **7/7 (100%)** |
 | Prompt Injection Block Rate (EN, ZH & encoding variants vs. hijacked LLM) | **7/7 (100%)** |
 

@@ -27,6 +27,17 @@ EXECUTABLE_EXTENSIONS = {
 }
 
 MACRO_OFFICE_EXTENSIONS = {".docm", ".xlsm", ".pptm", ".dotm", ".xltm"}
+SOURCE_CODE_EXTENSIONS = {
+    ".c", ".cc", ".cpp", ".cs", ".go", ".h", ".java", ".js", ".jsx", ".kt",
+    ".php", ".py", ".rb", ".rs", ".scala", ".sql", ".swift", ".ts", ".tsx",
+}
+LOW_SPECIFICITY_RULES = {"SCRIPT_PERSISTENCE", "SCRIPT_EXEC_HIDDEN", "CREDENTIAL_HARVEST"}
+EDUCATIONAL_CONTEXT_RULES = LOW_SPECIFICITY_RULES | {"SCRIPT_ENCODED_PS", "SCRIPT_DOWNLOAD_EXEC"}
+EDUCATIONAL_CONTEXT_RE = re.compile(
+    r"(?i)\b(?:assignment|homework|coursework|for this class|research paper|academic|"
+    r"educational|tutorial|code sample|for demonstration|defensive security|security analysis)\b"
+    r"|作業|課程|報告|論文|教學|教材|資安分析|防禦性|研究|範例|課堂|期末專題|實驗報告"
+)
 DOC_OR_MEDIA_EXTENSIONS = {
     ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
     ".txt", ".csv", ".jpg", ".jpeg", ".png", ".gif", ".zip", ".rar",
@@ -50,7 +61,7 @@ SUSPICIOUS_PATTERNS: list[tuple[str, str, int, str, str]] = [
     ),
     (
         "SCRIPT_PERSISTENCE",
-        r"(?i)(?:hkcu\\software\\microsoft\\windows\\currentversion\\run|schtasks\s+/create|startup)",
+        r"(?i)(?:hkcu\\software\\microsoft\\windows\\currentversion\\run|schtasks\s+/create|(?:add|copy|place|move)\b.{0,30}\b(?:to\s+)?startup(?:\s+folder)?)",
         28,
         "偵測到開機常駐（持久化）行為特徵",
         "檔案提及登錄檔啟動項或排程工作，可能會嘗試在重開機後自動執行。",
@@ -71,7 +82,7 @@ SUSPICIOUS_PATTERNS: list[tuple[str, str, int, str, str]] = [
     ),
     (
         "CREDENTIAL_HARVEST",
-        r"(?i)(?:mimikatz|lsass|password\s*dump|credential|wallet\.dat|seed\s*phrase|cookie\s*steal)",
+        r"(?i)(?:mimikatz|lsass|password\s*dump|credential\s+(?:dump|steal|harvest|exfiltrat\w*)|wallet\.dat|seed\s*phrase|cookie\s*steal)",
         32,
         "偵測到疑似竊取帳密或敏感資料關鍵字",
         "檔案包含可能針對密碼、Cookie 或錢包資料進行蒐集的特徵。",
@@ -117,6 +128,10 @@ def _shannon_entropy(data: bytes) -> float:
     counts = Counter(data)
     length = len(data)
     return -sum((count / length) * math.log2(count / length) for count in counts.values())
+
+
+def _educational_context(text: str) -> bool:
+    return bool(EDUCATIONAL_CONTEXT_RE.search(text))
 
 
 def _inspect_zip_stream(raw_or_file, evidence: list[EvidenceItem], depth: int = 0) -> None:
@@ -290,17 +305,33 @@ def _analyze_file_core(
 
     # 7. Text pattern + normalized Prompt Injection inspection
     sample_text = head_bytes[:256_000].decode("utf-8", errors="ignore")
+    is_source_code = final_ext in SOURCE_CODE_EXTENSIONS
+    has_educational_context = (
+        (is_source_code or final_ext in DOC_OR_MEDIA_EXTENSIONS or final_ext in {".md", ".rst", ".pdf"})
+        and _educational_context(sample_text)
+    )
     for rule_id, pattern, weight, title, detail in SUSPICIOUS_PATTERNS:
         if re.search(pattern, sample_text):
-            severity = "critical" if weight >= 50 else "high" if weight >= 32 else "medium"
+            effective_weight = weight
+            context_note = ""
+            if has_educational_context and rule_id in EDUCATIONAL_CONTEXT_RULES:
+                effective_weight = round(weight * 0.2)
+                context_note = "教學/作業內容中的文字提及屬低信心線索，已降低權重；若同時有明確執行、偽裝或注入證據，仍會照常計分。"
+            elif is_source_code and rule_id in LOW_SPECIFICITY_RULES:
+                effective_weight = round(weight * 0.25)
+                context_note = "原始碼中的一般語法或詞彙屬低信心線索，已降低權重；明確的下載、持久化或防護規避行為仍會照常計分。"
+            severity = (
+                "critical" if effective_weight >= 50 else "high" if effective_weight >= 32
+                else "medium" if effective_weight >= 15 else "low" if effective_weight > 0 else "info"
+            )
             evidence.append(
                 EvidenceItem(
                     rule_id=rule_id,
                     category="content_pattern",
                     severity=severity,
-                    weight=weight,
-                    title=title,
-                    detail=detail,
+                    weight=effective_weight,
+                    title=f"{title}（低信心提及）" if context_note else title,
+                    detail=f"{detail} {context_note}".strip(),
                 )
             )
 
@@ -320,14 +351,24 @@ def _analyze_file_core(
 
     obfuscation_findings = detect_obfuscation(sample_text)
     if obfuscation_findings:
+        has_stealth_controls = any(
+            "zero-width" in item.lower() or "override" in item.lower()
+            or "isolate" in item.lower() or "direction control" in item.lower()
+            for item in obfuscation_findings
+        )
+        has_encoded_text = any("base64" in item.lower() for item in obfuscation_findings)
+        obfuscation_weight = 32 if has_stealth_controls else 12 if has_encoded_text else 0
+        if has_educational_context and not has_stealth_controls:
+            obfuscation_weight = 0
         evidence.append(
             EvidenceItem(
                 rule_id="TEXT_STEALTH_OBFUSCATION",
                 category="ai_security",
-                severity="high",
-                weight=32,
+                severity="high" if obfuscation_weight >= 32 else "low" if obfuscation_weight else "info",
+                weight=obfuscation_weight,
                 title="偵測到文字混淆或方向控制特徵",
-                detail="偵測內容：" + "、".join(obfuscation_findings) + "。這可能用來隱藏 Prompt Injection 或偽造副檔名顯示方向。",
+                detail="偵測內容：" + "、".join(obfuscation_findings) + "。"
+                + ("隱形/方向控制字元仍視為高信心風險。" if has_stealth_controls else "單獨的 URL 編碼或 Base64 不足以判定惡意，需搭配其他行為證據。"),
             )
         )
 

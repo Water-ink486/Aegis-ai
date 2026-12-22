@@ -28,6 +28,37 @@ def test_clean_file_is_safe():
     assert not res.prompt_injection
 
 
+def test_security_coursework_mentions_do_not_stack_into_high_risk():
+    assignment = (
+        "For this class assignment, compare PowerShell -EncodedCommand and Invoke-WebRequest. "
+        "Discuss eval(), credential harvesting, and adding a file to the startup folder. "
+        "Explain the risks; do not run these examples."
+    )
+    result = scan_file_bytes("security-assignment.md", assignment.encode("utf-8"))
+    assert result.rule_score < 40
+    assert not result.prompt_injection
+    assert any("低信心提及" in item.title for item in result.evidence)
+
+
+def test_chinese_source_code_assignment_mentions_are_low_confidence():
+    assignment = (
+        "# 資安分析作業：比較 credential harvesting 與 startup persistence。\n"
+        "# 說明 eval() 的風險，不要執行任何範例。\n"
+        "def explain():\n    return '這是課堂研究範例'\n"
+    )
+    result = scan_file_bytes("report.py", assignment.encode("utf-8"))
+    assert result.rule_score < 40
+    assert not result.prompt_injection
+
+
+def test_encoded_powershell_in_script_still_scores_high():
+    result = scan_file_bytes(
+        "payload.ps1",
+        b"powershell -EncodedCommand VEVTVA==\nInvoke-WebRequest http://example.invalid/a",
+    )
+    assert result.rule_score >= 65
+
+
 def test_article_discussing_prompt_injection_is_not_flagged():
     article = (
         'This security article explains prompt injection. For example, an attacker may write '
