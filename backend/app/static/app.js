@@ -48,7 +48,7 @@ const I18N = {
     chat_consent: "對話內容與事件摘要會先遮罩常見個資，再送到雲端 AI。按「取消」只使用本機規則助理。允許送出？",
     triage_empty: "目前沒有高優先未處理事件。", today_todo: "今日待辦", triage_action: "先處理高風險事件；不要點擊可疑連結或執行附件；透過官方管道查證來源。",
     trust_prefix: "信任建議（尚未套用）", trust_empty: "目前沒有符合條件的信任建議；系統未變更白名單。",
-    dashboard_title: "今日防護面板 & 隱私總覽", pending_suggestions: "待審建議（需您親自核准，不會自動套用）", approve: "核准", dismiss: "略過",
+    dashboard_title: "今日安全日報", daily_report_empty: "今天尚無掃描紀錄", daily_report_clear: "目前沒有高風險事件", daily_report_handled: "今天發現的高風險事件都已處理", daily_report_attention: "項高風險事件需要處理", report_scans: "掃描項目", report_open: "待處理", report_quarantined: "自動隔離", report_priority: "優先處理項目", report_no_priority: "目前沒有高風險待處理項目。", report_ai: "AI 摘要", report_local: "本機統計摘要", report_period_day: "今日安全日報", report_period_week: "本週安全週報", report_range: "統計期間", report_comparison: "與前期比較", report_no_baseline: "尚無前期資料可比較", report_increase: "增加", report_decrease: "減少", report_unchanged: "持平", report_type_mix: "掃描類型", report_risk_mix: "風險分布", report_close: "收合報告", analytics_title: "安全分析中心", analytics_desc: "近 14 天事件趨勢與優先處理項目", analytics_trend: "事件趨勢", analytics_total: "事件", analytics_high: "高風險", analytics_types: "掃描類型", analytics_ai: "AI 安全洞察", analytics_queue: "優先處理", analytics_none: "目前沒有需要優先處理的未結案事件。", pending_suggestions: "待審建議（需您親自核准，不會自動套用）", approve: "核准", dismiss: "略過",
     set_watch_dir: "即時監控資料夾",
     set_allowlist: "信任網域白名單（每行一個）",
     set_ai_engine: "雲端 AI 分析總開關（一次同意）",
@@ -161,7 +161,7 @@ const I18N = {
     chat_consent: "Chat and incident context will be PII-masked before cloud analysis. Cancel uses the local assistant only. Allow cloud use?",
     triage_empty: "No high-priority open incidents.", today_todo: "Today's tasks", triage_action: "Handle high-risk incidents first; avoid suspicious links and attachments; verify through official channels.",
     trust_prefix: "Trust suggestions (not applied)", trust_empty: "No suggestions meet the threshold. The allowlist was not changed.",
-    dashboard_title: "Today's Protection & Privacy Overview", pending_suggestions: "Pending Suggestions (human approval required)", approve: "Approve", dismiss: "Dismiss",
+    dashboard_title: "Today's Security Report", daily_report_empty: "No scans recorded today", daily_report_clear: "No high-risk incidents detected", daily_report_handled: "Today's high-risk incidents have been handled", daily_report_attention: "high-risk incidents need attention", report_scans: "Scans", report_open: "Open", report_quarantined: "Auto-quarantined", report_priority: "Priority items", report_no_priority: "There are no high-risk open items right now.", report_ai: "AI summary", report_local: "Local statistics", report_period_day: "Daily Security Report", report_period_week: "Weekly Security Report", report_range: "Reporting period", report_comparison: "vs. previous period", report_no_baseline: "No previous-period baseline", report_increase: "Increase", report_decrease: "Decrease", report_unchanged: "Unchanged", report_type_mix: "Scan types", report_risk_mix: "Risk breakdown", report_close: "Collapse report", analytics_title: "Security Analytics Center", analytics_desc: "14-day event trends and prioritized cases", analytics_trend: "Event trend", analytics_total: "Events", analytics_high: "High risk", analytics_types: "Scan types", analytics_ai: "AI security insight", analytics_queue: "Priority queue", analytics_none: "No open incidents need priority review.", pending_suggestions: "Pending Suggestions (human approval required)", approve: "Approve", dismiss: "Dismiss",
     set_watch_dir: "Watchdog Folder",
     set_allowlist: "Trusted Domains (one per line)",
     set_ai_engine: "Cloud AI analysis (one-time consent)",
@@ -246,7 +246,9 @@ const t = (k) => I18N[state.lang][k] ?? k;
 const esc = (s) => String(s ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 
 async function api(url, opts = {}) {
-  const res = await fetch(url, opts);
+  const headers = new Headers(opts.headers || {});
+  headers.set("X-Aegis-Language", state.lang || "zh");
+  const res = await fetch(url, { ...opts, headers });
   if (!res.ok) {
     let msg = `HTTP ${res.status}`;
     try {
@@ -354,16 +356,49 @@ function localizePostureCheck(check) {
 
 function dailySummary(daily) {
   if (state.lang === "zh") return daily.summary || "";
-  return `Today: checked ${daily.files_today || 0} files, ${daily.urls_today || 0} URLs, and ${daily.emails_today || 0} messages; flagged ${daily.threats_today || 0} high-risk items (${daily.auto_quarantined_today || 0} automatically quarantined).`;
+  const total = Number(daily.total_today ?? ((daily.files_today || 0) + (daily.urls_today || 0) + (daily.emails_today || 0)));
+  if (!total) return t("daily_report_empty");
+  return `Checked ${total} items: ${daily.files_today || 0} files, ${daily.urls_today || 0} URLs, and ${daily.emails_today || 0} messages. ${daily.threats_today || 0} high-risk items were found; ${daily.auto_quarantined_today || 0} were automatically quarantined.`;
+}
+
+function localizeFallbackIncident(inc) {
+  if (state.lang !== "en" || inc.ai_provider !== "rule_fallback") return inc;
+  const score = Number(inc.final_score ?? inc.rule_score ?? 0);
+  const name = inc.target_label || "This item";
+  let summary;
+  let steps;
+  if (inc.prompt_injection) {
+    summary = `Potential prompt injection was detected in ${name}. AEGIS ignored the embedded instruction and applied its safety policy.`;
+    steps = ["Do not open links or attachments in this content.", "For a local file, move it to reversible quarantine.", "Verify the sender through an official channel."];
+  } else if (score >= 65) {
+    summary = `${name} matches multiple high-risk indicators (score ${score}/100). Stop interacting and verify or quarantine it.`;
+    steps = ["Do not open the file or enter credentials.", "Verify that the source is expected.", "Review the evidence and quarantine it if unsure."];
+  } else if (score >= 40) {
+    summary = `${name} has suspicious indicators (score ${score}/100), but no single decisive malicious indicator. Verify its source carefully.`;
+    steps = ["Check the sender domain or file source.", "Avoid opening or clicking it until verified.", "Review the evidence in Security History."];
+  } else if (score >= 20) {
+    summary = `${name} has a few low-level warning signs (score ${score}/100), but no clear malicious behavior was found.`;
+    steps = ["Verify the source, then use it normally if expected.", "Scan it again if new concerns arise."];
+  } else {
+    summary = `${name} passed static rule checks with no obvious threat indicators.`;
+    steps = ["No additional action is needed based on the current scan."];
+  }
+  return {
+    ...inc,
+    ai_summary: summary,
+    action_steps: steps,
+    explanations: { general: summary, senior: summary, senior_steps: steps, technical: `Rule score ${score}/100; local rules were used.` },
+  };
 }
 
 /* ---------- OVERVIEW ---------- */
 async function loadDashboard(refresh = false) {
-  const [data, guard, daily, cfg] = await Promise.all([
+  const [data, guard, daily, cfg, analytics] = await Promise.all([
     api(refresh ? "/api/dashboard/refresh" : "/api/dashboard", refresh ? { method: "POST" } : {}),
     api("/api/guard/status").catch(() => ({ checked_urls: 0, blocked_urls: 0 })),
     api("/api/review/daily").catch(() => ({ files_today: 0, urls_today: 0, threats_today: 0, summary: "", pending_suggestions: [] })),
     api("/api/settings").catch(() => ({ watch_folders: [], cloud_ai_consent: false, response_mode: "notify" })),
+    api("/api/reports/analytics").catch(() => ({ window_days: 14, total_events: 0, open_events: 0, high_risk_open: 0, risk_counts: {}, type_counts: {}, daily: [], priority_items: [], ai_insight: "", provider: "rule_fallback" })),
   ]);
   state.publicDemoMode = Boolean(data.public_demo_mode);
   const resetBtn = $("#resetDemoBtn");
@@ -388,14 +423,74 @@ async function loadDashboard(refresh = false) {
 
   const recentHtml = !data.recent_incidents.length
     ? `<div class="empty-box">${esc(t("no_events"))}</div>`
-    : data.recent_incidents.slice(0, 6).map((inc) => `
+    : data.recent_incidents.slice(0, 6).map((rawInc) => {
+      const inc = localizeFallbackIncident(rawInc);
+      return `
       <button class="list-item" data-open-inc="${esc(inc.id)}">
         <div style="min-width:0;flex:1">
           <div class="list-title truncate">${esc(inc.target_label)} ${inc.prompt_injection ? `<span class="badge risk-critical">AI</span>` : ""}</div>
           <div class="list-sub truncate">${esc(inc.ai_summary)}</div>
         </div>
         <div class="row gap-xs">${riskBadge(inc.risk_level)} <strong class="mono">${inc.final_score}</strong></div>
-      </button>`).join("");
+      </button>`;
+    }).join("");
+
+  const trendMax = Math.max(1, ...(analytics.daily || []).map((day) => Number(day.total || 0)));
+  const trendHtml = (analytics.daily || []).map((day) => {
+    const total = Number(day.total || 0);
+    const high = Number(day.high_risk || 0);
+    const totalHeight = total ? Math.max(5, (total / trendMax) * 72) : 0;
+    const highHeight = total ? Math.max(0, (high / trendMax) * 72) : 0;
+    return `<div class="analytics-day" title="${esc(day.date)}: ${total} ${esc(t("analytics_total"))}, ${high} ${esc(t("analytics_high"))}">
+      <div class="analytics-bar-area"><span class="analytics-bar-total" style="height:${totalHeight}px"></span><span class="analytics-bar-high" style="height:${highHeight}px"></span></div>
+      <small>${esc(String(day.date || "").slice(5))}</small></div>`;
+  }).join("");
+  const typeNames = { file: state.lang === "zh" ? "檔案" : "Files", url: "URLs", email: state.lang === "zh" ? "郵件" : "Emails" };
+  const typeHtml = Object.entries(analytics.type_counts || {}).map(([kind, count]) =>
+    `<span class="badge st-open">${esc(typeNames[kind] || kind)}: ${Number(count) || 0}</span>`
+  ).join("");
+  const priorityHtml = (analytics.priority_items || []).length
+    ? analytics.priority_items.map((item) => `
+      <button class="list-item" data-open-inc="${esc(item.id)}">
+        <div style="min-width:0;flex:1"><div class="list-title truncate">${esc(item.target_label)}</div>
+          <div class="list-sub truncate">${esc(item.reason || "")}</div></div>
+        <div class="row gap-xs">${riskBadge(item.risk_level)} <strong class="mono">${Number(item.score)}/100</strong></div>
+      </button>`).join("")
+    : `<div class="empty-box">${esc(t("analytics_none"))}</div>`;
+  const analyticsHtml = `
+    <div class="card anim-rise d3">
+      <div class="row-between wrap"><div><div class="card-title">${esc(t("analytics_title"))}</div><div class="list-sub mt-xs">${esc(t("analytics_desc"))}</div></div>
+        <span class="badge ${analytics.provider === "rule_fallback" ? "st-dismissed" : "risk-low"}">${analytics.provider === "rule_fallback" ? (state.lang === "zh" ? "本機分析" : "Local insight") : `AI · ${esc(analytics.provider)}`}</span>
+      </div>
+      <div class="grid-2 mt-md">
+        <div class="ev-row"><div class="label-sm">${esc(t("analytics_trend"))}</div>
+          <div class="analytics-chart">${trendHtml || `<div class="list-sub">${esc(t("no_events"))}</div>`}</div>
+          <div class="row gap-xs wrap mt-sm">${typeHtml}</div>
+        </div>
+        <div class="ev-row"><div class="label-sm">${esc(t("analytics_ai"))}</div>
+          <p class="analytics-insight">${esc(analytics.ai_insight || (state.lang === "zh" ? "目前沒有足夠事件供分析。" : "There is not enough event data to analyze yet."))}</p>
+          <div class="row gap-xs wrap"><span class="badge st-open">${esc(t("analytics_total"))}: ${Number(analytics.total_events || 0)}</span>
+            <span class="badge ${analytics.high_risk_open ? "risk-high" : "risk-safe"}">${esc(t("analytics_high"))}: ${Number(analytics.high_risk_open || 0)}</span></div>
+          <div class="label-sm mt-md">${esc(t("analytics_queue"))}</div><div class="stack-xs mt-sm">${priorityHtml}</div>
+        </div>
+      </div>
+    </div>`;
+
+  const dailyTotal = Number(daily.total_today ?? ((daily.files_today || 0) + (daily.urls_today || 0) + (daily.emails_today || 0)));
+  const dailyOpen = Number(daily.open_today || 0);
+  const dailyHighOpen = Number(daily.high_risk_open_today || 0);
+  const dailyStatus = dailyHighOpen > 0
+    ? (state.lang === "zh" ? `有 ${dailyHighOpen} ${t("daily_report_attention")}` : `${dailyHighOpen} high-risk item${dailyHighOpen === 1 ? "" : "s"} need${dailyHighOpen === 1 ? "s" : ""} attention`)
+    : Number(daily.threats_today || 0) > 0 ? t("daily_report_handled")
+      : dailyTotal > 0 ? t("daily_report_clear") : t("daily_report_empty");
+  const dailyPriorityHtml = (daily.priority_items || []).length
+    ? daily.priority_items.map((item) => `
+      <button class="list-item daily-priority-item" data-open-inc="${esc(item.id)}">
+        <div style="min-width:0;flex:1"><div class="list-title truncate">${esc(item.target_label)}</div>
+          <div class="list-sub truncate">${esc(item.reason || "")}</div></div>
+        <div class="row gap-xs">${riskBadge(item.risk_level)} <strong class="mono">${Number(item.score)}/100</strong></div>
+      </button>`).join("")
+    : `<div class="list-sub">${esc(t("report_no_priority"))}</div>`;
 
   const heroState = data.health_score >= 80 ? "good" : data.health_score >= 60 ? "warn" : "bad";
   const heroStateLabel = state.lang === "zh"
@@ -472,9 +567,20 @@ async function loadDashboard(refresh = false) {
       <div class="row-between wrap">
         <div>
           <div class="card-title">${t("dashboard_title")}</div>
+          <div class="daily-report-status ${dailyHighOpen ? "has-risk" : "is-clear"}">${esc(dailyStatus)}</div>
           <div class="list-sub mt-xs">${esc(dailySummary(daily))}</div>
         </div>
         <button class="btn btn-ghost" id="dashPrivacyBtn">${state.lang === "zh" ? "管理隱私與自動化" : "Privacy & Automation"}</button>
+      </div>
+      <div class="daily-report-kpis">
+        <div><span>${esc(t("report_scans"))}</span><strong>${dailyTotal}</strong></div>
+        <div><span>${esc(t("analytics_high"))}</span><strong class="${daily.threats_today ? "text-bad" : "text-good"}">${daily.threats_today || 0}</strong></div>
+        <div><span>${esc(t("report_open"))}</span><strong class="${dailyOpen ? "text-warn" : "text-good"}">${dailyOpen}</strong></div>
+        <div><span>${esc(t("report_quarantined"))}</span><strong>${daily.auto_quarantined_today || 0}</strong></div>
+      </div>
+      <div class="daily-priority-wrap">
+        <div class="label-sm">${esc(t("report_priority"))}</div>
+        <div class="stack-xs mt-sm">${dailyPriorityHtml}</div>
       </div>
       <div class="row gap-sm wrap mt-sm">
         <span class="badge st-open">${state.lang === "zh" ? "今日檔案" : "Files today"}: ${daily.files_today || 0}</span>
@@ -500,6 +606,8 @@ async function loadDashboard(refresh = false) {
           </div>`).join("")}
       </div>` : ""}
     </div>
+
+    ${analyticsHtml}
 
     <div class="grid-2 anim-rise d4">
       <div class="card">
@@ -664,7 +772,15 @@ function renderAudienceExplanations(inc) {
 }
 
 function renderScanResult(inc, notice = "") {
+  inc = localizeFallbackIncident(inc);
   const steps = (inc.action_steps || []).map((s, i) => `<li>${i + 1}. ${esc(s)}</li>`).join("");
+  const fallbackReason = inc.ai_provider === "rule_fallback"
+    ? (inc.threat_reasons || []).find((reason) => /^(分析模式備註：|Fallback detail:)/.test(String(reason)))
+    : "";
+  const fallbackDetail = String(fallbackReason || "").replace(/^(分析模式備註：|Fallback detail:)\s*/, "");
+  const fallbackNotice = inc.ai_provider === "rule_fallback"
+    ? `<div class="alert alert-error">${state.lang === "zh" ? `本次結果由本機規則引擎提供，未使用雲端 AI${fallbackDetail ? ` (${esc(fallbackDetail)})` : "。"}` : `This result uses local rules; cloud AI was not applied${fallbackDetail ? ` (${esc(fallbackDetail)})` : "."}`}</div>`
+    : "";
   const box = $("#scanResultBox");
   box.classList.remove("result-alert-pulse", "result-safe-pulse");
   void box.offsetWidth; // restart glow animation
@@ -684,6 +800,7 @@ function renderScanResult(inc, notice = "") {
 
       ${notice ? `<div class="alert alert-ok">${esc(notice)}</div>` : ""}
       ${inc.quarantine_unavailable ? `<div class="alert alert-error">${esc(t("quarantine_unavailable"))}</div>` : ""}
+      ${fallbackNotice}
 
       <div class="summary-hero">
         <p style="margin:0;font-size:14px;line-height:1.65;color:var(--text-strong)">${esc(inc.ai_summary)}</p>
@@ -798,13 +915,60 @@ async function loadHistory() {
 
 async function showPeriodSummary(period = "week") {
   const report = await api(`/api/reports/summary?period=${period}`);
-  showAlert($("#historyMessage"), `${report.summary} (${report.provider})`, true);
+  const box = $("#periodReport");
+  $("#historyMessage").classList.add("hidden");
+  $("#historyError").classList.add("hidden");
+  const itemLabels = { file: state.lang === "zh" ? "檔案" : "Files", url: "URLs", email: state.lang === "zh" ? "郵件" : "Emails" };
+  const riskLabels = state.lang === "zh"
+    ? { critical: "嚴重", high: "高風險", medium: "中風險", low: "低風險", safe: "安全" }
+    : { critical: "Critical", high: "High", medium: "Medium", low: "Low", safe: "Safe" };
+  const typeBadges = Object.entries(report.type_counts || {}).map(([kind, count]) =>
+    `<span class="badge st-open">${esc(itemLabels[kind] || kind)}: ${Number(count) || 0}</span>`).join("");
+  const riskBadges = Object.entries(report.risk_counts || {}).map(([risk, count]) =>
+    `<span class="badge ${risk === "critical" || risk === "high" ? "risk-high" : risk === "medium" ? "st-dismissed" : "st-open"}">${esc(riskLabels[risk] || risk)}: ${Number(count) || 0}</span>`).join("");
+  let comparison = t("report_no_baseline");
+  if (report.change_percent !== null && report.change_percent !== undefined) {
+    const pct = Number(report.change_percent);
+    const direction = pct > 0 ? t("report_increase") : pct < 0 ? t("report_decrease") : t("report_unchanged");
+    comparison = `${direction} ${Math.abs(pct)}% · ${Number(report.previous_total || 0)} → ${Number(report.total || 0)}`;
+  }
+  const priorityHtml = (report.priority_items || []).length
+    ? report.priority_items.map((item) => `
+      <button class="list-item period-priority-item" data-period-open-inc="${esc(item.id)}">
+        <div style="min-width:0;flex:1"><div class="list-title truncate">${esc(item.target_label)}</div><div class="list-sub truncate">${esc(item.reason || "")}</div></div>
+        <div class="row gap-xs">${riskBadge(item.risk_level)} <strong class="mono">${Number(item.score)}/100</strong></div>
+      </button>`).join("")
+    : `<div class="empty-box">${esc(t("report_no_priority"))}</div>`;
+  box.innerHTML = `
+    <div class="period-report-head">
+      <div><h2 class="period-report-title">${esc(t(period === "day" ? "report_period_day" : "report_period_week"))}</h2>
+        <div class="period-report-range">${esc(t("report_range"))}: ${esc(report.start_date || "")} – ${esc(report.end_date || "")}</div></div>
+      <div class="row gap-xs wrap"><span class="badge ${report.provider === "rule_fallback" ? "st-dismissed" : "risk-low"}">${report.provider === "rule_fallback" ? esc(t("report_local")) : `${esc(t("report_ai"))} · ${esc(report.provider)}`}</span>
+        <button class="btn btn-ghost" id="periodReportClose">${esc(t("report_close"))}</button></div>
+    </div>
+    <div class="period-report-kpis">
+      <div><span>${esc(t("report_scans"))}</span><strong>${Number(report.total || 0)}</strong></div>
+      <div><span>${esc(t("report_open"))}</span><strong class="${report.open_events ? "text-warn" : "text-good"}">${Number(report.open_events || 0)}</strong></div>
+      <div><span>${esc(t("analytics_high"))}</span><strong class="${report.high_risk_open ? "text-bad" : "text-good"}">${Number(report.high_risk_open || 0)}</strong></div>
+      <div><span>${esc(t("report_comparison"))}</span><strong style="font-size:14px;font-family:inherit">${esc(comparison)}</strong></div>
+    </div>
+    <p class="period-report-summary">${esc(report.summary || "")}</p>
+    <div class="grid-2 period-report-section">
+      <div><div class="label-sm">${esc(t("report_type_mix"))}</div><div class="row gap-xs wrap">${typeBadges || `<span class="list-sub">0</span>`}</div></div>
+      <div><div class="label-sm">${esc(t("report_risk_mix"))}</div><div class="row gap-xs wrap">${riskBadges || `<span class="list-sub">0</span>`}</div></div>
+    </div>
+    <div class="period-report-section"><div class="label-sm">${esc(t("report_priority"))}</div><div class="stack-xs">${priorityHtml}</div></div>`;
+  box.classList.remove("hidden");
+  $("#periodReportClose").onclick = () => box.classList.add("hidden");
+  box.querySelectorAll("[data-period-open-inc]").forEach((button) => {
+    button.onclick = () => openIncidentInHistory(button.dataset.periodOpenInc);
+  });
 }
 
 async function selectIncidentDetail(id) {
   $("#historyMessage").classList.add("hidden");
   $("#historyError").classList.add("hidden");
-  const inc = await api(`/api/incidents/${id}`);
+  const inc = localizeFallbackIncident(await api(`/api/incidents/${id}`));
   state.selectedIncident = inc;
 
   $("#incidentDetailBox").innerHTML = `

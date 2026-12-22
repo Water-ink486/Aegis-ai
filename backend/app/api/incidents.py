@@ -5,7 +5,7 @@ import uuid
 import re
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
-from fastapi import APIRouter, Header, HTTPException, Query
+from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
 
 from app import config as app_config
@@ -23,8 +23,11 @@ from app.schemas import (
     PeriodSummaryResponse,
     ScriptAnalysisRequest,
     ScriptAnalysisResponse,
+    AnalyticsDay,
+    AnalyticsPriorityItem,
+    SecurityAnalyticsResponse,
 )
-from app.services.brain import answer_security_question, suggest_detection_rule, summarize_incident_period, explain_script
+from app.services.brain import answer_security_question, suggest_detection_rule, summarize_incident_period, explain_script, summarize_security_analytics
 from app.services.incident_service import get_incident_by_id, list_incidents
 from app.services.memory import find_similar_incidents
 from app.services.quarantine import quarantine_file
@@ -150,11 +153,17 @@ def export_security_report(format: str = Query(default="json", pattern="^(json|m
 
 
 @router.get("/reports/summary", response_model=PeriodSummaryResponse)
-def summarize_report(period: str = Query(default="week", pattern="^(day|week)$")) -> PeriodSummaryResponse:
+def summarize_report(
+    request: Request,
+    period: str = Query(default="week", pattern="^(day|week)$"),
+) -> PeriodSummaryResponse:
     now = datetime.now(timezone.utc)
-    start = now - timedelta(days=1 if period == "day" else 7)
+    days = 1 if period == "day" else 7
+    start = now.replace(hour=0, minute=0, second=0, microsecond=0) if period == "day" else now - timedelta(days=days)
+    previous_start = start - timedelta(days=days)
     all_items = list_incidents(limit=200)
     items = []
+    previous_items = []
     for item in all_items:
         try:
             created = datetime.fromisoformat(item.created_at.replace("Z", "+00:00"))
@@ -162,16 +171,38 @@ def summarize_report(period: str = Query(default="week", pattern="^(day|week)$")
                 created = created.replace(tzinfo=timezone.utc)
             if created >= start:
                 items.append(item)
+            elif previous_start <= created < start:
+                previous_items.append(item)
         except ValueError:
             continue
     counts = {level: sum(1 for item in items if item.risk_level == level) for level in ("safe", "low", "medium", "high", "critical")}
-    events = [
-        {"type": item.target_type, "label": item.target_label, "score": item.final_score,
-         "risk": item.risk_level, "reasons": item.threat_reasons[:4]}
-        for item in items
-    ]
-    summary, provider = summarize_incident_period("最近一天" if period == "day" else "最近一週", counts, events)
-    return PeriodSummaryResponse(period=period, total=len(items), risk_counts=counts, summary=summary, provider=provider)
+    type_counts = {kind: sum(1 for item in items if item.target_type == kind) for kind in ("file", "url", "email")}
+    open_items = [item for item in items if item.status == "open" and item.final_score >= 20]
+    open_items.sort(key=lambda item: (item.final_score, item.created_at), reverse=True)
+    high_risk_open = sum(1 for item in open_items if item.final_score >= 65)
+    previous_total = len(previous_items)
+    change_percent = round((len(items) - previous_total) * 100 / previous_total, 1) if previous_total else None
+    priority_items = [{
+        "id": item.id, "target_label": item.target_label, "target_type": item.target_type,
+        "risk_level": item.risk_level, "score": item.final_score,
+        "reason": item.threat_reasons[0] if item.threat_reasons else "風險分數較高",
+        "created_at": item.created_at,
+    } for item in open_items[:5]]
+    metrics = {
+        "total": len(items), "risk_counts": counts, "type_counts": type_counts,
+        "open_events": len(open_items), "high_risk_open": high_risk_open,
+        "previous_total": previous_total, "change_percent": change_percent,
+    }
+    language = "en" if request.headers.get("x-aegis-language", "").lower().startswith("en") else "zh"
+    summary, provider = summarize_incident_period(
+        "今日" if period == "day" else "過去 7 天", counts, [], metrics=metrics, language=language
+    )
+    return PeriodSummaryResponse(
+        period=period, total=len(items), risk_counts=counts, summary=summary, provider=provider,
+        start_date=start.date().isoformat(), end_date=now.date().isoformat(), type_counts=type_counts,
+        open_events=len(open_items), high_risk_open=high_risk_open, previous_total=previous_total,
+        change_percent=change_percent, priority_items=priority_items,
+    )
 
 
 @router.get("/reports/triage")
@@ -181,6 +212,68 @@ def triage_report() -> dict:
     return {"priorities": [{"id": x.id, "target": x.target_label, "score": x.final_score,
         "reason": (x.threat_reasons[0] if x.threat_reasons else "風險分數較高")}
         for x in open_items[:3]], "todo": ["先處理高風險事件", "不要點擊可疑連結或執行附件", "透過官方管道查證來源"]}
+
+
+@router.get("/reports/analytics", response_model=SecurityAnalyticsResponse)
+def security_analytics(request: Request) -> SecurityAnalyticsResponse:
+    """Aggregate recent incidents into a trend view and a human-review priority queue."""
+    now = datetime.now(timezone.utc)
+    today = now.date()
+    window_days = 14
+    start = now - timedelta(days=window_days - 1)
+    recent: list = []
+    for item in list_incidents(limit=200):
+        try:
+            created = datetime.fromisoformat(item.created_at.replace("Z", "+00:00"))
+            if created.tzinfo is None:
+                created = created.replace(tzinfo=timezone.utc)
+            if created >= start:
+                recent.append(item)
+        except (TypeError, ValueError):
+            continue
+
+    risk_counts = {level: sum(1 for item in recent if item.risk_level == level)
+                   for level in ("safe", "low", "medium", "high", "critical")}
+    type_counts = {kind: sum(1 for item in recent if item.target_type == kind)
+                   for kind in ("file", "url", "email")}
+    daily_by_date: dict[str, dict[str, int]] = {}
+    for offset in range(window_days - 1, -1, -1):
+        day = (today - timedelta(days=offset)).isoformat()
+        daily_by_date[day] = {"total": 0, "high_risk": 0}
+    for item in recent:
+        try:
+            day = datetime.fromisoformat(item.created_at.replace("Z", "+00:00")).date().isoformat()
+        except (TypeError, ValueError):
+            continue
+        if day in daily_by_date:
+            daily_by_date[day]["total"] += 1
+            if item.final_score >= 65:
+                daily_by_date[day]["high_risk"] += 1
+
+    open_items = [item for item in list_incidents(status="open", limit=200) if item.final_score >= 20]
+    open_items.sort(key=lambda item: (item.final_score, item.created_at), reverse=True)
+    high_risk_open = sum(1 for item in open_items if item.final_score >= 65)
+    priority_items = [AnalyticsPriorityItem(
+        id=item.id, target_label=item.target_label, target_type=item.target_type,
+        risk_level=item.risk_level, score=item.final_score,
+        reason=(item.threat_reasons[0] if item.threat_reasons else "風險分數較高"),
+        created_at=item.created_at,
+    ) for item in open_items[:5]]
+    metrics = {
+        "total_events": len(recent), "open_events": len(open_items),
+        "high_risk_open": high_risk_open, "risk_counts": risk_counts,
+        "type_counts": type_counts,
+        "daily": [{"date": day, **counts} for day, counts in daily_by_date.items()],
+    }
+    insight, provider = summarize_security_analytics(
+        metrics, language="en" if request.headers.get("x-aegis-language", "").lower().startswith("en") else "zh"
+    )
+    return SecurityAnalyticsResponse(
+        window_days=window_days, total_events=len(recent), open_events=len(open_items),
+        high_risk_open=high_risk_open, risk_counts=risk_counts, type_counts=type_counts,
+        daily=[AnalyticsDay(**row) for row in metrics["daily"]],
+        priority_items=priority_items, ai_insight=insight, provider=provider,
+    )
 
 
 @router.get("/reports/trust-suggestions")

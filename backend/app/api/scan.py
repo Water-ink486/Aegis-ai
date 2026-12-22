@@ -23,6 +23,10 @@ from app.services.scanner.url_scanner import scan_url
 
 router = APIRouter(prefix="/api/scan", tags=["scan"])
 
+
+def _request_language(request: Request) -> str:
+    return "en" if request.headers.get("x-aegis-language", "").lower().startswith("en") else "zh"
+
 _upload_attempts: dict[str, deque[float]] = defaultdict(deque)
 _upload_lock = threading.Lock()
 _last_attempts_cleanup = 0.0
@@ -89,7 +93,7 @@ async def scan_uploaded_file(request: Request, file: UploadFile = File(...)) -> 
             allowlisted_domains=allowlist,
             headers=hdrs,
         )
-        return run_incident_pipeline(scan, source="scan_eml")
+        return run_incident_pipeline(scan, source="scan_eml", language=_request_language(request))
 
     # Stream to disk in bounded chunks; file scanner then hashes it incrementally.
     _cleanup_uploads()
@@ -110,11 +114,11 @@ async def scan_uploaded_file(request: Request, file: UploadFile = File(...)) -> 
     except Exception:
         saved_path.unlink(missing_ok=True)
         raise
-    return run_incident_pipeline(scan, source="scan_file")
+    return run_incident_pipeline(scan, source="scan_file", language=_request_language(request))
 
 
 @router.post("/file-path", response_model=IncidentResponse)
-def scan_local_file(payload: ScanFilePathRequest) -> IncidentResponse:
+def scan_local_file(payload: ScanFilePathRequest, request: Request) -> IncidentResponse:
     path = Path(payload.path).expanduser().resolve()
     if settings.IS_PUBLIC_DEMO:
         samples_root = SAMPLES_DIR.resolve()
@@ -128,20 +132,20 @@ def scan_local_file(payload: ScanFilePathRequest) -> IncidentResponse:
     if path.stat().st_size > settings.MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="檔案超過 25MB MVP 掃描上限")
     scan = scan_file_path(path)
-    return run_incident_pipeline(scan, source="scan_file")
+    return run_incident_pipeline(scan, source="scan_file", language=_request_language(request))
 
 
 @router.post("/url", response_model=IncidentResponse)
-def scan_url_endpoint(payload: ScanUrlRequest) -> IncidentResponse:
+def scan_url_endpoint(payload: ScanUrlRequest, request: Request) -> IncidentResponse:
     if not payload.url.strip():
         raise HTTPException(status_code=400, detail="請輸入要掃描的網址")
     allowlist = get_setting("allowlisted_domains", [])
     scan = scan_url(payload.url, allowlisted_domains=allowlist, network_check=True)
-    return run_incident_pipeline(scan, source="scan_url")
+    return run_incident_pipeline(scan, source="scan_url", language=_request_language(request))
 
 
 @router.post("/email", response_model=IncidentResponse)
-def scan_email_endpoint(payload: ScanEmailRequest) -> IncidentResponse:
+def scan_email_endpoint(payload: ScanEmailRequest, request: Request) -> IncidentResponse:
     if not payload.body.strip():
         raise HTTPException(status_code=400, detail="請輸入要分析的郵件內容")
     allowlist = get_setting("allowlisted_domains", [])
@@ -151,7 +155,7 @@ def scan_email_endpoint(payload: ScanEmailRequest) -> IncidentResponse:
         body=payload.body,
         allowlisted_domains=allowlist,
     )
-    return run_incident_pipeline(scan, source="scan_email")
+    return run_incident_pipeline(scan, source="scan_email", language=_request_language(request))
 
 
 @router.get("/samples")

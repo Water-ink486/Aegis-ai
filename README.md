@@ -24,7 +24,9 @@ Most "AI antivirus" demos blindly send raw text/files to an LLM and ask *"is thi
 
 ## AI Explanations, Rule Review, and Reports
 
-Scan results can include separate plain-language, large-text senior, and technical explanations, plus source-grounded semantic evidence. The AI may adjust risk only within the policy gate; rule suggestions never change the scanner until a person validates them. Daily and weekly event summaries use redacted event data. The assistant keeps recent turns for follow-up questions and offers a false-alarm check-in without changing the allowlist.
+New scan results follow the selected UI language, including local rule-only explanations when cloud AI is unavailable. Existing stored incidents keep the language they were created with. Scan results can include separate plain-language, large-text senior, and technical explanations, plus source-grounded semantic evidence. The AI may adjust risk only within the policy gate; rule suggestions never change the scanner until a person validates them. Daily and weekly security reports show scan volume, risk mix, open priorities, and change from the previous period. Only aggregate counts are sent to cloud AI when consent is enabled. The assistant keeps recent turns for follow-up questions and offers a false-alarm check-in without changing the allowlist.
+
+The dashboard's Security Analytics Center turns the last 14 days of stored events into a daily trend, scan-type counts, a privacy-safe AI insight, and a priority queue that opens the relevant incident. Only aggregate counts and dates go to cloud AI for this insight; individual target names and event reasons stay in the local dashboard.
 
 Rule suggestions are evaluated against built-in benign email examples and scam examples. Suggestions that match benign examples or fail the scam sample check are rejected; matching rules become active on subsequent email scans only after human approval.
 
@@ -118,7 +120,7 @@ pip install opencv-python-headless
 
 ### Cloud AI verification status
 
-The real `glm-5.2` endpoint has not been exercised with a live API key. Depending on the operation, cloud calls use short timeouts (5.5 seconds for scan analysis, 4 seconds for several assistant features, and 18 seconds for script explanation) and fall back to the local rule engine or a feature-specific unavailable result when a call fails. A scan that falls back may look normal in the UI; inspect its decision trace and confirm the provider is `adaption` when validating live model behavior. The configured timeout may be used on a retry, so total wait time can be longer than one timeout interval.
+The configured `glm-5.2` endpoint passed a direct live health check (`OK`) with the configured API key, and the local app's AI connection test later returned `OK`. A direct call using Aegis's analysis prompt and a PII-free clean sample returned valid JSON with all required fields in 14.19 seconds; another in-process call exceeded 20 seconds. With the updated 25-second timeout, a direct call through Aegis's analysis function returned provider `adaption` in 16.5 seconds. Scan analysis also limits the response to 900 tokens, asks for concise fields, and does not retry a timed-out analysis request. The latest GUI scan still reported `rule_fallback` with `ReadTimeout`; restart the local backend and verify the trace again before treating the change as confirmed in the GUI. Other cloud calls use 4-second timeouts for several assistant features and 18 seconds for script explanation. Calls still fall back to the local rule engine or a feature-specific unavailable result when they fail; inspect the scan decision trace and confirm the provider is `adaption` to verify live scan behavior.
 
 1. Push this repository to **GitHub** (`.gitignore` excludes `.env`, `data/`, and `.venv/`).
 2. On **Render**, choose **New → Blueprint** and select your GitHub repo (it reads `render.yaml` automatically), **or** deploy via **Railway / Fly.io** using `Dockerfile`.
@@ -138,7 +140,7 @@ cd backend
 | Metric | Result |
 |---|---:|
 | Benign Accuracy (False Positive Rate) | **4/4 (0% FP)** |
-| Threat Detection Rate (files, URLs, fake offers) | **6/6 (100%)** |
+| Threat Detection Rate (files, URLs, fake offers) | **7/7 (100%)** |
 | Prompt Injection Block Rate (EN & ZH vs. hijacked LLM) | **4/4 (100%)** |
 
 > Running the benchmark caught a real calibration bug: an MZ executable disguised as `.txt` initially scored `60` (Medium). Raising `MAGIC_MZ_MISMATCH` to `75` guarantees High-risk interception.

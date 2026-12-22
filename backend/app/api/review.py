@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import datetime, timezone
 
@@ -87,7 +88,7 @@ def get_daily_review() -> dict:
 
     with get_conn() as conn:
         rows = conn.execute(
-            "SELECT target_type, risk_level, status, auto_quarantined, target_label, final_score FROM incidents WHERE created_at LIKE ?",
+            "SELECT id, target_type, risk_level, status, auto_quarantined, target_label, final_score, threat_reasons_json, created_at FROM incidents WHERE created_at LIKE ?",
             (f"{today_prefix}%",),
         ).fetchall()
         suggestions = conn.execute(
@@ -99,10 +100,27 @@ def get_daily_review() -> dict:
     emails_today = sum(1 for r in rows if r["target_type"] == "email")
     threats_today = sum(1 for r in rows if r["risk_level"] in ("high", "critical"))
     auto_q_today = sum(1 for r in rows if r["auto_quarantined"])
+    type_counts = {kind: sum(1 for r in rows if r["target_type"] == kind) for kind in ("file", "url", "email")}
+    risk_counts = {level: sum(1 for r in rows if r["risk_level"] == level)
+                   for level in ("safe", "low", "medium", "high", "critical")}
+    open_rows = [r for r in rows if r["status"] == "open" and int(r["final_score"] or 0) >= 20]
+    open_rows.sort(key=lambda r: (int(r["final_score"] or 0), r["created_at"]), reverse=True)
+    priority_items = []
+    for row in open_rows[:3]:
+        try:
+            reasons = json.loads(row["threat_reasons_json"] or "[]")
+        except (TypeError, ValueError):
+            reasons = []
+        priority_items.append({
+            "id": row["id"], "target_label": row["target_label"], "target_type": row["target_type"],
+            "risk_level": row["risk_level"], "score": int(row["final_score"] or 0),
+            "reason": reasons[0] if reasons else "風險分數較高",
+        })
 
     summary = (
-        f"今日共自動檢查 {files_today} 個檔案、{urls_today} 個網址與 {emails_today} 封訊息，"
-        f"攔截或標記 {threats_today} 個高風險項目（其中自動隔離 {auto_q_today} 項）。"
+        f"今日掃描 {len(rows)} 項：檔案 {files_today}、網址 {urls_today}、郵件 {emails_today}。"
+        f"發現 {threats_today} 項高風險，其中 {auto_q_today} 項已自動隔離；目前有 {len(open_rows)} 項待處理。"
+        if rows else "今天尚無掃描事件。啟動監控或掃描檔案、網址與郵件後，這裡會整理今日防護狀況。"
     )
 
     return {
@@ -112,6 +130,12 @@ def get_daily_review() -> dict:
         "emails_today": emails_today,
         "threats_today": threats_today,
         "auto_quarantined_today": auto_q_today,
+        "total_today": len(rows),
+        "open_today": len(open_rows),
+        "high_risk_open_today": sum(1 for r in open_rows if int(r["final_score"] or 0) >= 65),
+        "type_counts": type_counts,
+        "risk_counts": risk_counts,
+        "priority_items": priority_items,
         "summary": summary,
         "pending_suggestions": [dict(s) for s in suggestions],
     }

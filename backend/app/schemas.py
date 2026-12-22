@@ -155,6 +155,14 @@ class PeriodSummaryResponse(BaseModel):
     risk_counts: dict[str, int]
     summary: str
     provider: str
+    start_date: str = ""
+    end_date: str = ""
+    type_counts: dict[str, int] = Field(default_factory=dict)
+    open_events: int = 0
+    high_risk_open: int = 0
+    previous_total: int = 0
+    change_percent: float | None = None
+    priority_items: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class SummaryNarrative(BaseModel):
@@ -239,6 +247,35 @@ class DashboardResponse(BaseModel):
     posture_checks: list[PostureCheckItem]
     recent_incidents: list[IncidentResponse]
     last_checked_at: str | None
+
+
+class AnalyticsDay(BaseModel):
+    date: str
+    total: int = 0
+    high_risk: int = 0
+
+
+class AnalyticsPriorityItem(BaseModel):
+    id: str
+    target_label: str
+    target_type: TargetType
+    risk_level: RiskLevel
+    score: int
+    reason: str
+    created_at: str
+
+
+class SecurityAnalyticsResponse(BaseModel):
+    window_days: int
+    total_events: int
+    open_events: int
+    high_risk_open: int
+    risk_counts: dict[str, int]
+    type_counts: dict[str, int]
+    daily: list[AnalyticsDay]
+    priority_items: list[AnalyticsPriorityItem]
+    ai_insight: str
+    provider: str
 
 
 class SettingsUpdateRequest(BaseModel):

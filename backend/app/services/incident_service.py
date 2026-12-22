@@ -120,6 +120,7 @@ def run_incident_pipeline(
     *,
     source: str,
     source_url: str = "",
+    language: str = "zh",
 ) -> IncidentResponse:
     """DETECT -> ANALYZE -> DECIDE -> RESPOND (3-level policy; AI never executes directly)."""
     memories = find_similar_incidents(scan.target_type, scan.sha256)
@@ -127,7 +128,7 @@ def run_incident_pipeline(
     host_or_sender = str(scan.metadata.get("host") or scan.metadata.get("sender_domain") or scan.metadata.get("sender") or "")
     raw_discount = compute_feedback_discount(scan.target_type, scan.sha256, host_or_sender)
 
-    analysis, provider, pii_redacted_count = analyze_evidence(scan, memory_summary)
+    analysis, provider, pii_redacted_count = analyze_evidence(scan, memory_summary, language=language)
 
     final_score, risk_level, injection_detected, suggested_action, applied_discount = apply_policy_gate(
         rule_score=scan.rule_score,

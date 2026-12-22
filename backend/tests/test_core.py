@@ -135,6 +135,87 @@ def test_llm_transport_mock_and_malformed_response_fallback(monkeypatch):
     assert result.plain_summary
 
 
+def test_rule_fallback_uses_english_for_english_ui(monkeypatch):
+    import app.services.brain as brain
+
+    monkeypatch.setattr(brain, "get_setting", lambda k, d=None: False if k == "cloud_ai_consent" else d)
+    scan = scan_file_bytes("clean_notes.txt", b"A normal weekly planning note.")
+    result, provider, _ = brain.analyze_evidence(scan, "", language="en")
+    assert provider == "rule_fallback"
+    assert "passed static rule checks" in result.plain_summary
+    assert result.action_steps == ["No additional action is needed based on the current scan."]
+
+
+def test_cloud_prompt_uses_english_when_requested(monkeypatch):
+    import httpx
+    import app.services.brain as brain
+
+    real_client = httpx.Client
+    seen: list[dict] = []
+    response_content = '{"risk_adjustment":0,"plain_summary":"Looks safe.","potential_impact":"Low.","recommended_action":"none","confidence":0.9,"explanations":{"general":"Looks safe."}}'
+
+    def handler(request):
+        import json
+        seen.append(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": response_content}}]})
+
+    monkeypatch.setattr(brain, "_cb_failures", 0)
+    monkeypatch.setattr(brain, "_cb_open_until", 0.0)
+    monkeypatch.setattr(brain, "get_setting", lambda k, d=None: True if k == "cloud_ai_consent" else d)
+    monkeypatch.setattr(brain, "_resolve_remote_config", lambda: ("openai_compat", "https://llm.example", "key", "model"))
+    monkeypatch.setattr(brain.httpx, "Client", lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs))
+
+    scan = scan_file_bytes("clean_notes.txt", b"A normal weekly planning note.")
+    result, provider, _ = brain.analyze_evidence(scan, "", language="en")
+    assert provider == "openai_compat"
+    assert result.plain_summary == "Looks safe."
+    assert "All user-facing text in the JSON must be in English." in seen[0]["messages"][0]["content"]
+    assert seen[0]["max_tokens"] == 900
+
+
+def test_security_analytics_returns_two_week_series_and_uses_ui_language(monkeypatch, tmp_path):
+    import app.api.incidents as api_incidents
+    from datetime import datetime, timezone
+
+    test_db = tmp_path / "analytics.db"
+    monkeypatch.setattr(app_config, "DB_PATH", test_db)
+    monkeypatch.setattr(app_db, "DB_PATH", test_db)
+    app_db.init_db()
+    created_at = datetime.now(timezone.utc).isoformat()
+    with get_conn() as conn:
+        conn.execute(
+            """INSERT INTO incidents
+               (id, source, target_type, target_label, rule_score, final_score, risk_level,
+                evidence_json, ai_summary, threat_reasons_json, action_steps_json,
+                suggested_action, ai_provider, status, created_at, updated_at)
+               VALUES ('analytics-1', 'test', 'email', 'offer@example.test', 72, 72, 'high',
+                       '[]', 'Suspicious payment request', '[\"Payment request\"]', '[\"Verify the sender\"]',
+                       'block_warning', 'rule_fallback', 'open', ?, ?)""",
+            (created_at, created_at),
+        )
+        conn.commit()
+    seen = {}
+
+    def insight(metrics, language="zh"):
+        seen["metrics"] = metrics
+        seen["language"] = language
+        return "No recent events; scan something to begin.", "mock_ai"
+
+    monkeypatch.setattr(api_incidents, "summarize_security_analytics", insight)
+    response = TestClient(app).get("/api/reports/analytics", headers={"X-Aegis-Language": "en"})
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["window_days"] == 14
+    assert len(payload["daily"]) == 14
+    assert payload["total_events"] == 1
+    assert payload["high_risk_open"] == 1
+    assert payload["priority_items"][0]["id"] == "analytics-1"
+    assert payload["daily"][-1]["total"] == 1
+    assert payload["provider"] == "mock_ai"
+    assert seen["language"] == "en"
+    assert seen["metrics"]["total_events"] == 1
+
+
 def test_missed_threat_creates_review_only_rule_suggestion(monkeypatch, tmp_path):
     import app.api.incidents as api_incidents
     test_db = tmp_path / "rule_review.db"
