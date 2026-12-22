@@ -19,6 +19,7 @@ def apply_policy_gate(
     *,
     rule_score: int,
     rule_prompt_injection: bool,
+    corroborated_high_confidence: bool = False,
     target_type: str,
     analysis: AIAnalysisResult,
     feedback_discount: int = 0,
@@ -28,9 +29,11 @@ def apply_policy_gate(
     1. LLM cannot lower the deterministic rule score by more than 10 points.
     2. Prompt injection lock (>= 75) requires deterministic rule corroboration
        (prevents benign articles discussing prompt injection from being falsely locked).
-    3. Verified user false-positive feedback can apply a bounded discount (-25 max),
+    3. Without high-confidence rule evidence, AI cannot promote a low-confidence scan
+       above Low risk or promote a medium-confidence scan above Medium risk.
+    4. Verified user false-positive feedback can apply a bounded discount (-25 max),
        but NEVER reduces a confirmed prompt injection below 75.
-    4. Destructive actions like quarantine are NEVER executed here; only recommended.
+    5. Destructive actions like quarantine are NEVER executed here; only recommended.
     """
     injection_detected = bool(rule_prompt_injection)
 
@@ -43,6 +46,9 @@ def apply_policy_gate(
 
     if injection_detected:
         final_score = max(final_score, 75)
+    elif not corroborated_high_confidence:
+        ceiling = 39 if rule_score < 40 else 64
+        final_score = min(final_score, ceiling)
 
     risk_level = score_to_risk_level(final_score)
 

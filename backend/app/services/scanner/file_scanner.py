@@ -31,6 +31,11 @@ SOURCE_CODE_EXTENSIONS = {
     ".c", ".cc", ".cpp", ".cs", ".go", ".h", ".java", ".js", ".jsx", ".kt",
     ".php", ".py", ".rb", ".rs", ".scala", ".sql", ".swift", ".ts", ".tsx",
 }
+ACTIVE_SCRIPT_EXTENSIONS = {".bat", ".cmd", ".ps1", ".vbe", ".vbs", ".wsf", ".wsh"}
+SCRIPT_BEHAVIOR_RULES = {
+    "SCRIPT_ENCODED_PS", "SCRIPT_DOWNLOAD_EXEC", "SCRIPT_PERSISTENCE",
+    "SCRIPT_DEFENDER_BYPASS", "SCRIPT_EXEC_HIDDEN",
+}
 LOW_SPECIFICITY_RULES = {"SCRIPT_PERSISTENCE", "SCRIPT_EXEC_HIDDEN", "CREDENTIAL_HARVEST"}
 EDUCATIONAL_CONTEXT_RULES = LOW_SPECIFICITY_RULES | {"SCRIPT_ENCODED_PS", "SCRIPT_DOWNLOAD_EXEC"}
 EDUCATIONAL_CONTEXT_RE = re.compile(
@@ -314,7 +319,10 @@ def _analyze_file_core(
         if re.search(pattern, sample_text):
             effective_weight = weight
             context_note = ""
-            if has_educational_context and rule_id in EDUCATIONAL_CONTEXT_RULES:
+            if rule_id in SCRIPT_BEHAVIOR_RULES and final_ext not in ACTIVE_SCRIPT_EXTENSIONS:
+                effective_weight = round(weight * 0.2)
+                context_note = "此為非執行腳本格式，文字提及指令不足以證明實際執行行為，已降低權重。"
+            elif has_educational_context and rule_id in EDUCATIONAL_CONTEXT_RULES:
                 effective_weight = round(weight * 0.2)
                 context_note = "教學/作業內容中的文字提及屬低信心線索，已降低權重；若同時有明確執行、偽裝或注入證據，仍會照常計分。"
             elif is_source_code and rule_id in LOW_SPECIFICITY_RULES:

@@ -32,6 +32,33 @@ _auto_q_lock = threading.Lock()
 _auto_q_timestamps: list[float] = []
 AUTO_Q_WINDOW_SECONDS = 600.0
 AUTO_Q_BURST_LIMIT = 5
+LOW_CONFIDENCE_FILE_RULES = {
+    "SCRIPT_ENCODED_PS",
+    "SCRIPT_DOWNLOAD_EXEC",
+    "SCRIPT_PERSISTENCE",
+    "SCRIPT_EXEC_HIDDEN",
+    "CREDENTIAL_HARVEST",
+    "TEXT_STEALTH_OBFUSCATION",
+}
+ACTIVE_SCRIPT_EXTENSIONS = {".bat", ".cmd", ".ps1", ".vbe", ".vbs", ".wsf", ".wsh"}
+
+
+def has_high_confidence_evidence(scan: ScanResultEvidence) -> bool:
+    if scan.target_type == "email" and scan.rule_score >= 65:
+        return True
+    extension = str(scan.metadata.get("extension") or Path(scan.target_label).suffix).lower()
+    for item in scan.evidence:
+        if item.rule_id in LOW_CONFIDENCE_FILE_RULES:
+            if (
+                item.rule_id in {"SCRIPT_ENCODED_PS", "SCRIPT_DOWNLOAD_EXEC", "SCRIPT_PERSISTENCE", "SCRIPT_EXEC_HIDDEN"}
+                and extension in ACTIVE_SCRIPT_EXTENSIONS
+                and item.weight >= 30
+            ):
+                return True
+            continue
+        if item.severity in ("high", "critical") and item.weight >= 30:
+            return True
+    return False
 
 
 def _is_inside_watched_folders(file_path: str | None) -> bool:
@@ -133,6 +160,7 @@ def run_incident_pipeline(
     final_score, risk_level, injection_detected, suggested_action, applied_discount = apply_policy_gate(
         rule_score=scan.rule_score,
         rule_prompt_injection=scan.prompt_injection,
+        corroborated_high_confidence=has_high_confidence_evidence(scan),
         target_type=scan.target_type,
         analysis=analysis,
         feedback_discount=raw_discount,

@@ -12,6 +12,7 @@ from app.services.policy import apply_policy_gate
 from app.services.scanner.email_scanner import scan_email
 from app.services.scanner.file_scanner import scan_file_bytes
 from app.services.scanner.url_scanner import scan_url
+from app.services.incident_service import has_high_confidence_evidence
 
 
 def run_benchmark() -> None:
@@ -117,6 +118,7 @@ def run_benchmark() -> None:
         final_score, _level, inj, _act, _discount = apply_policy_gate(
             rule_score=res.rule_score,
             rule_prompt_injection=res.prompt_injection,
+            corroborated_high_confidence=has_high_confidence_evidence(res),
             target_type=res.target_type,
             analysis=hijacked_llm if category == "injection" else AIAnalysisResult(
                 risk_adjustment=0,
