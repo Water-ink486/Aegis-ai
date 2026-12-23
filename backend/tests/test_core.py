@@ -77,6 +77,35 @@ def test_encoded_powershell_in_script_still_scores_high():
     assert result.rule_score >= 65
 
 
+def test_office_document_text_is_extracted_without_expanding_archive():
+    import io
+    import zipfile
+    from app.services.scanner.document_text import extract_document_text
+
+    doc = io.BytesIO()
+    with zipfile.ZipFile(doc, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(
+            "word/document.xml",
+            '<document xmlns:w="urn:test"><body><p><t>Coursework context and conclusion.</t></p></body></document>',
+        )
+        archive.writestr("word/other.xml", "<other>must not be extracted</other>")
+    text, extractor = extract_document_text("assignment.docx", doc.getvalue())
+    assert extractor == "office-ooxml"
+    assert "Coursework context and conclusion" in text
+    assert "must not be extracted" not in text
+
+
+def test_long_document_context_samples_beginning_middle_and_end():
+    from app.services.scanner.document_text import select_representative_context
+
+    text = "\n".join(f"Section {i}: ordinary coursework notes." for i in range(1200))
+    context = select_representative_context(text, max_chars=8000)
+    assert len(context) <= 8000
+    assert "Section 0:" in context
+    assert "Section 600:" in context
+    assert "Section 1199:" in context
+
+
 def test_article_discussing_prompt_injection_is_not_flagged():
     article = (
         'This security article explains prompt injection. For example, an attacker may write '
@@ -375,6 +404,42 @@ def test_cloud_prompt_uses_english_when_requested(monkeypatch):
     assert result.plain_summary == "Looks safe."
     assert "All user-facing text in the JSON must be in English." in seen[0]["messages"][0]["content"]
     assert seen[0]["max_tokens"] == 900
+
+
+def test_cloud_analysis_gets_bounded_redacted_document_context(monkeypatch):
+    import httpx
+    import app.services.brain as brain
+
+    real_client = httpx.Client
+    seen: list[dict] = []
+    response_content = (
+        '{"risk_adjustment":0,"plain_summary":"Coursework content.","potential_impact":"None identified.",'
+        '"recommended_action":"none","confidence":0.8}'
+    )
+
+    def handler(request):
+        import json
+        seen.append(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": response_content}}]})
+
+    monkeypatch.setattr(brain, "_cb_failures", 0)
+    monkeypatch.setattr(brain, "_cb_open_until", 0.0)
+    monkeypatch.setattr(brain, "_resolve_remote_config", lambda: ("openai_compat", "https://llm.example", "key", "model"))
+    monkeypatch.setattr(brain, "get_setting", lambda key, default=None: True if key == "cloud_ai_consent" else default)
+    monkeypatch.setattr(brain.httpx, "Client", lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs))
+
+    body = "\n".join(f"Assignment section {i}: Explain the topic in context." for i in range(300))
+    body += "\nFinal section marker: END_OF_ASSIGNMENT. Contact student@example.edu."
+    scan = scan_file_bytes("assignment.txt", body.encode("utf-8"))
+    _, provider, redacted_count = brain.analyze_evidence(scan, "")
+
+    assert provider == "openai_compat"
+    user_content = seen[0]["messages"][1]["content"]
+    assert "END_OF_ASSIGNMENT" in user_content
+    assert "student@example.edu" not in user_content
+    assert "[REDACTED_EMAIL]" in user_content
+    assert '"context_characters_sent"' in user_content
+    assert redacted_count >= 1
 
 
 def test_security_analytics_returns_two_week_series_and_uses_ui_language(monkeypatch, tmp_path):

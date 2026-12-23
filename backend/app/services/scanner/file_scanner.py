@@ -15,6 +15,12 @@ from app.schemas import EvidenceItem, ScanResultEvidence
 from app.services.scanner.qr_scanner import extract_qr_urls_from_bytes
 from app.services.scanner.ocr_scanner import extract_text_from_image, is_image_filename
 from app.services.scanner.email_scanner import scan_email
+from app.services.scanner.document_text import (
+    MAX_DOCUMENT_BYTES,
+    extract_document_text,
+    select_representative_context,
+    supports_document_text,
+)
 from app.services.scanner.text_norm import detect_obfuscation, detect_prompt_injection
 from app.services.scanner.url_scanner import scan_url
 
@@ -198,6 +204,7 @@ def _analyze_file_core(
     file_path: str | None,
     zip_source,
     image_bytes: bytes | None = None,
+    document_bytes: bytes | None = None,
 ) -> ScanResultEvidence:
     evidence: list[EvidenceItem] = []
     lower_name = filename.lower()
@@ -309,7 +316,11 @@ def _analyze_file_core(
         _inspect_zip_stream(zip_source, evidence)
 
     # 7. Text pattern + normalized Prompt Injection inspection
-    sample_text = head_bytes[:256_000].decode("utf-8", errors="ignore")
+    extracted_text = ""
+    extractor = "unsupported"
+    if document_bytes is not None and supports_document_text(filename):
+        extracted_text, extractor = extract_document_text(filename, document_bytes)
+    sample_text = extracted_text or head_bytes[:256_000].decode("utf-8", errors="ignore")
     is_source_code = final_ext in SOURCE_CODE_EXTENSIONS
     has_educational_context = (
         (is_source_code or final_ext in DOC_OR_MEDIA_EXTENSIONS or final_ext in {".md", ".rst", ".pdf"})
@@ -503,8 +514,14 @@ def _analyze_file_core(
             )
         )
 
-    excerpt = re.sub(r"\s+", " ", sample_text).strip()[:400]
+    excerpt = select_representative_context(sample_text, max_chars=8000)
     metadata: dict[str, object] = {"file_size": size, "extension": final_ext, "entropy": round(entropy, 2)}
+    if supports_document_text(filename):
+        metadata["document_text"] = {
+            "extractor": extractor,
+            "character_count": len(extracted_text),
+            "context_sent_to_ai_limit": 8000,
+        }
     if signature_meta:
         metadata["authenticode_status"] = signature_meta.get("Status", "")
     if qr_urls:
@@ -539,6 +556,7 @@ def scan_file_bytes(filename: str, data: bytes, *, file_path: str | None = None)
         file_path=file_path,
         zip_source=io.BytesIO(data) if data[:2] == b"PK" else None,
         image_bytes=data if is_image_filename(filename) and len(data) <= MAX_IMAGE_ANALYSIS_BYTES else None,
+        document_bytes=data if supports_document_text(filename) and len(data) <= MAX_DOCUMENT_BYTES else None,
     )
 
 
@@ -561,6 +579,9 @@ def scan_file_path(path: Path) -> ScanResultEvidence:
     image_bytes = None
     if is_image_filename(path.name) and size <= MAX_IMAGE_ANALYSIS_BYTES:
         image_bytes = path.read_bytes()
+    document_bytes = None
+    if supports_document_text(path.name) and size <= MAX_DOCUMENT_BYTES:
+        document_bytes = path.read_bytes()
     return _analyze_file_core(
         filename=path.name,
         sha256=h.hexdigest(),
@@ -569,4 +590,5 @@ def scan_file_path(path: Path) -> ScanResultEvidence:
         file_path=str(path.resolve()),
         zip_source=path if head_bytes[:2] == b"PK" else None,
         image_bytes=image_bytes,
+        document_bytes=document_bytes,
     )

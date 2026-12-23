@@ -38,7 +38,7 @@ def get_settings() -> dict:
         "auto_scan_downloads": get_setting("auto_scan_downloads", True),
         "cloud_ai_consent": cloud_consent,
         "cloud_ai_disclosure": [
-            "經 PII 遮罩後的文字摘要（已隱藏信箱、電話、本機路徑、網址參數）",
+            "同意雲端 AI 後，檔案掃描最多送出 8,000 字元的代表性文字節錄；常見信箱、電話、本機路徑與網址參數會先遮罩",
             "可疑網域與頁面結構摘要（不含使用者輸入的密碼內容）",
             "確定性規則證據明細（未經同意絕不送出任何資料至雲端）",
         ],
