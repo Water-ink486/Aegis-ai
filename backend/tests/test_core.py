@@ -385,7 +385,16 @@ def test_cloud_prompt_uses_english_when_requested(monkeypatch):
 
     real_client = httpx.Client
     seen: list[dict] = []
-    response_content = '{"risk_adjustment":0,"plain_summary":"Looks safe.","potential_impact":"Low.","recommended_action":"none","confidence":0.9,"explanations":{"general":"Looks safe."}}'
+    response_content = (
+        '{"risk_adjustment":0,"plain_summary":"Looks safe.","potential_impact":"Low.",'
+        '"recommended_action":"none","confidence":0.9,'
+        '"evidence_assessments":['
+        '{"rule_id":"CLEAN_STATIC_BASELINE","classification":"description",'
+        '"rationale":"This is ordinary explanatory text.","quote":"A normal weekly planning note."},'
+        '{"rule_id":"MADE_UP_RULE","classification":"behavior",'
+        '"rationale":"Not a real rule.","quote":"A normal weekly planning note."}'
+        '],"explanations":{"general":"Looks safe."}}'
+    )
 
     def handler(request):
         import json
@@ -402,6 +411,9 @@ def test_cloud_prompt_uses_english_when_requested(monkeypatch):
     result, provider, _ = brain.analyze_evidence(scan, "", language="en")
     assert provider == "openai_compat"
     assert result.plain_summary == "Looks safe."
+    assert len(result.evidence_assessments) == 1
+    assert result.evidence_assessments[0].rule_id == "CLEAN_STATIC_BASELINE"
+    assert result.evidence_assessments[0].quote == "A normal weekly planning note."
     assert "All user-facing text in the JSON must be in English." in seen[0]["messages"][0]["content"]
     assert seen[0]["max_tokens"] == 900
 
@@ -638,6 +650,38 @@ def test_ai_cannot_promote_weak_file_signals_to_medium_or_high():
     assert low_score[0] == 39 and low_score[1] == "low"
     assert stacked_weak_signals[0] == 64 and stacked_weak_signals[1] == "medium"
     assert confirmed_threat[0] == 96 and confirmed_threat[1] == "critical"
+
+
+def test_context_assessment_is_persisted_on_incident(monkeypatch, tmp_path):
+    import app.services.incident_service as incident_service
+
+    test_db = tmp_path / "context_assessment.db"
+    monkeypatch.setattr(app_config, "DB_PATH", test_db)
+    monkeypatch.setattr(app_db, "DB_PATH", test_db)
+    app_db.init_db()
+    scan = scan_file_bytes("notes.txt", b"A normal weekly planning note.")
+    analysis = AIAnalysisResult(
+        plain_summary="Ordinary notes.",
+        potential_impact="No clear impact.",
+        recommended_action="none",
+        evidence_assessments=[{
+            "rule_id": "CLEAN_STATIC_BASELINE",
+            "classification": "description",
+            "rationale": "The excerpt is ordinary planning text.",
+            "quote": "A normal weekly planning note.",
+        }],
+    )
+    monkeypatch.setattr(incident_service, "analyze_evidence", lambda *_args, **_kwargs: (analysis, "mock_ai", 0))
+
+    incident = incident_service.run_incident_pipeline(scan, source="test")
+    assert incident.evidence_assessments[0].classification == "description"
+    assert incident.evidence_assessments[0].quote == "A normal weekly planning note."
+    with get_conn() as conn:
+        stored = conn.execute(
+            "SELECT evidence_assessments_json FROM incidents WHERE id = ?",
+            (incident.id,),
+        ).fetchone()
+    assert "A normal weekly planning note." in stored["evidence_assessments_json"]
 
 
 def test_end_to_end_scan_quarantine_and_restore(monkeypatch, tmp_path):

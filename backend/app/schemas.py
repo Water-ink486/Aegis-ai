@@ -25,6 +25,13 @@ class ExplanationVariants(BaseModel):
     technical: str = Field(default="", max_length=1600)
 
 
+class EvidenceAssessment(BaseModel):
+    rule_id: str = Field(min_length=1, max_length=100)
+    classification: Literal["behavior", "description", "quoted_example", "unclear"]
+    rationale: str = Field(default="", max_length=240)
+    quote: str = Field(default="", max_length=240)
+
+
 class AIAnalysisResult(BaseModel):
     """Strict bounded schema that any LLM provider MUST conform to."""
 
@@ -37,6 +44,7 @@ class AIAnalysisResult(BaseModel):
     injection_suspected: bool = False
     confidence: float = Field(default=0.75, ge=0.0, le=1.0)
     semantic_evidence: list[str] = Field(default_factory=list, max_length=5)
+    evidence_assessments: list[EvidenceAssessment] = Field(default_factory=list, max_length=8)
     explanations: ExplanationVariants = Field(default_factory=ExplanationVariants)
 
 
@@ -68,6 +76,7 @@ class IncidentResponse(BaseModel):
     ai_impact: str
     threat_reasons: list[str]
     semantic_evidence: list[str] = Field(default_factory=list)
+    evidence_assessments: list[EvidenceAssessment] = Field(default_factory=list, max_length=8)
     action_steps: list[str]
     suggested_action: SuggestedAction
     ai_provider: str

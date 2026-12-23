@@ -532,12 +532,7 @@ async function loadDashboard(refresh = false) {
           <h1 class="hero-title">${esc(heroTitle)}</h1>
           <p class="hero-desc">AI Engine: <code>${esc(data.ai_provider)}</code></p>
           <div class="lifecycle-ribbon" aria-label="AEGIS AI workflow">
-            <span class="lc-step">DETECT</span>
-            <span class="lc-step">ANALYZE</span>
-            <span class="lc-step">DECIDE</span>
-            <span class="lc-step">RESPOND</span>
-            <span class="lc-step">RECOVER</span>
-            <span class="lc-step">LEARN</span>
+            <span class="lc-step">${state.lang === "zh" ? "偵測 → 分析 → 回應 → 復原" : "DETECT → ANALYZE → RESPOND → RECOVER"}</span>
           </div>
           <div class="row gap-sm wrap mt-md">
             <button class="btn btn-primary" id="heroGoScan">${SVG.bolt}<span>${esc(t("btn_go_scan"))}</span></button>
@@ -578,62 +573,73 @@ async function loadDashboard(refresh = false) {
       </div>
     </div>
 
-    <div class="card anim-rise d3">
+    <div class="card dashboard-daily anim-rise d3">
       <div class="row-between wrap">
         <div>
-          <div class="card-title">${t("dashboard_title")}</div>
-          <div class="daily-report-status ${dailyHighOpen ? "has-risk" : "is-clear"}">${esc(dailyStatus)}</div>
+          <div class="row gap-sm wrap">
+            <div class="card-title">${t("dashboard_title")}</div>
+            <span class="badge ${dailyHighOpen ? "risk-high" : "risk-safe"}">${esc(dailyStatus)}</span>
+          </div>
           <div class="list-sub mt-xs">${esc(dailySummary(daily))}</div>
         </div>
         <button class="btn btn-ghost" id="dashPrivacyBtn">${state.lang === "zh" ? "管理隱私與自動化" : "Privacy & Automation"}</button>
       </div>
-      <div class="daily-report-kpis">
-        <div><span>${esc(t("report_scans"))}</span><strong>${dailyTotal}</strong></div>
-        <div><span>${esc(t("analytics_high"))}</span><strong class="${daily.threats_today ? "text-bad" : "text-good"}">${daily.threats_today || 0}</strong></div>
-        <div><span>${esc(t("report_open"))}</span><strong class="${dailyOpen ? "text-warn" : "text-good"}">${dailyOpen}</strong></div>
-        <div><span>${esc(t("report_quarantined"))}</span><strong>${daily.auto_quarantined_today || 0}</strong></div>
+      <div class="daily-glance">
+        <span>${esc(t("report_scans"))}<strong>${dailyTotal}</strong></span>
+        <span>${esc(t("analytics_high"))}<strong class="${daily.threats_today ? "text-bad" : "text-good"}">${daily.threats_today || 0}</strong></span>
+        <span>${esc(t("report_open"))}<strong class="${dailyOpen ? "text-warn" : "text-good"}">${dailyOpen}</strong></span>
       </div>
-      <div class="daily-priority-wrap">
-        <div class="label-sm">${esc(t("report_priority"))}</div>
-        <div class="stack-xs mt-sm">${dailyPriorityHtml}</div>
-      </div>
-      <div class="row gap-sm wrap mt-sm">
-        <span class="badge st-open">${state.lang === "zh" ? "今日檔案" : "Files today"}: ${daily.files_today || 0}</span>
-        <span class="badge st-open">${state.lang === "zh" ? "今日網址" : "URLs today"}: ${daily.urls_today || 0}</span>
-        <span class="badge ${daily.threats_today ? "risk-high" : "risk-safe"}">${state.lang === "zh" ? "今日攔截/風險" : "Threats today"}: ${daily.threats_today || 0}</span>
-        <span class="badge st-restored">${state.lang === "zh" ? "回應模式" : "Mode"}: ${esc(modeLabel)}</span>
-        <span class="badge ${cfg.cloud_ai_consent ? "risk-low" : "st-dismissed"}">${state.lang === "zh" ? (cfg.cloud_ai_consent ? "雲端 AI: 已同意 (PII 遮罩)" : "雲端 AI: 關閉 (純本機)") : (cfg.cloud_ai_consent ? "Cloud AI: ON (PII Redacted)" : "Cloud AI: OFF (Local)")}</span>
-      </div>
-      <div class="list-sub mono mt-xs">${state.lang === "zh" ? "目前監控資料夾：" : "Monitored folders: "}${esc((cfg.watch_folders || [data.watch_dir]).join(" · "))}</div>
-      ${(daily.pending_suggestions || []).length ? `
-      <div class="mt-md stack-xs">
-        <div class="label-sm">${t("pending_suggestions")}</div>
-        ${daily.pending_suggestions.map((s) => `
-          <div class="ev-row row-between wrap">
-            <div style="min-width:0;flex:1">
-              <strong style="font-size:12px">${esc(s.target_value)}</strong>
-              <div class="list-sub">${esc(s.reason)}</div>
-            </div>
-            <div class="row gap-xs">
-              <button class="btn btn-primary" data-sug-approve="${esc(s.id)}">${t("approve")}</button>
-              <button class="btn btn-ghost" data-sug-reject="${esc(s.id)}">${t("dismiss")}</button>
-            </div>
-          </div>`).join("")}
-      </div>` : ""}
+      <details class="dashboard-disclosure">
+        <summary>${state.lang === "zh" ? "今日詳細資訊、優先事件與設定" : "Today’s details, priorities & settings"}</summary>
+        <div class="stack-sm mt-sm">
+          <div class="daily-report-kpis">
+            <div><span>${state.lang === "zh" ? "今日檔案" : "Files today"}</span><strong>${daily.files_today || 0}</strong></div>
+            <div><span>${state.lang === "zh" ? "今日網址" : "URLs today"}</span><strong>${daily.urls_today || 0}</strong></div>
+            <div><span>${state.lang === "zh" ? "今日隔離" : "Quarantined today"}</span><strong>${daily.auto_quarantined_today || 0}</strong></div>
+            <div><span>${state.lang === "zh" ? "回應模式" : "Response mode"}</span><strong class="mode-value">${esc(modeLabel)}</strong></div>
+          </div>
+          <div>
+            <div class="label-sm">${esc(t("report_priority"))}</div>
+            <div class="stack-xs mt-sm">${dailyPriorityHtml}</div>
+          </div>
+          <div class="row gap-sm wrap">
+            <span class="badge ${cfg.cloud_ai_consent ? "risk-low" : "st-dismissed"}">${state.lang === "zh" ? (cfg.cloud_ai_consent ? "雲端 AI 已同意（PII 遮罩）" : "僅使用本機 AI") : (cfg.cloud_ai_consent ? "Cloud AI consented (PII masked)" : "Local AI only")}</span>
+          </div>
+          <div class="list-sub mono">${state.lang === "zh" ? "監控資料夾：" : "Watched folders: "}${esc((cfg.watch_folders || [data.watch_dir]).join(" · "))}</div>
+          ${(daily.pending_suggestions || []).length ? `
+          <div class="stack-xs">
+            <div class="label-sm">${t("pending_suggestions")}</div>
+            ${daily.pending_suggestions.map((s) => `
+              <div class="ev-row row-between wrap">
+                <div style="min-width:0;flex:1">
+                  <strong style="font-size:12px">${esc(s.target_value)}</strong>
+                  <div class="list-sub">${esc(s.reason)}</div>
+                </div>
+                <div class="row gap-xs">
+                  <button class="btn btn-primary" data-sug-approve="${esc(s.id)}">${t("approve")}</button>
+                  <button class="btn btn-ghost" data-sug-reject="${esc(s.id)}">${t("dismiss")}</button>
+                </div>
+              </div>`).join("")}
+          </div>` : ""}
+        </div>
+      </details>
     </div>
 
     ${analyticsHtml}
 
-    <div class="grid-2 anim-rise d4">
-      <div class="card">
-        <div class="card-title mb-sm">${esc(t("sys_checks"))}</div>
-        <div class="stack-xs">${checksHtml}</div>
+    <details class="dashboard-disclosure dashboard-support anim-rise d4">
+      <summary>${state.lang === "zh" ? "系統檢查與最近事件" : "System checks & recent events"}</summary>
+      <div class="grid-2 mt-md">
+        <div class="card">
+          <div class="card-title mb-sm">${esc(t("sys_checks"))}</div>
+          <div class="stack-xs">${checksHtml}</div>
+        </div>
+        <div class="card">
+          <div class="card-title mb-sm">${esc(t("recent_events"))}</div>
+          <div class="stack-xs">${recentHtml}</div>
+        </div>
       </div>
-      <div class="card">
-        <div class="card-title mb-sm">${esc(t("recent_events"))}</div>
-        <div class="stack-xs">${recentHtml}</div>
-      </div>
-    </div>
+    </details>
   `;
 
   requestAnimationFrame(() => {
@@ -750,18 +756,34 @@ async function runScan(fn) {
 }
 
 function renderTechDetails(inc) {
-  const evHtml = (inc.evidence || []).map((e) => `
+  const assessmentNames = {
+    behavior: state.lang === "zh" ? "操作／行為線索" : "Action/behavior",
+    description: state.lang === "zh" ? "描述／討論" : "Description",
+    quoted_example: state.lang === "zh" ? "引用／範例" : "Quoted example",
+    unclear: state.lang === "zh" ? "上下文不足" : "Unclear context",
+  };
+  const assessmentMap = new Map((inc.evidence_assessments || []).map((item) => [item.rule_id, item]));
+  const evHtml = (inc.evidence || []).map((e) => {
+    const assessment = assessmentMap.get(e.rule_id);
+    return `
     <div class="ev-row">
-      <div class="row-between">
+      <div class="row-between wrap">
         <strong style="font-size:12px">${esc(e.title)}</strong>
-        <code>${esc(e.rule_id)}${e.weight ? ` +${e.weight}` : ""}</code>
+        <div class="row gap-xs wrap"><code>${esc(e.rule_id)}${e.weight ? ` +${e.weight}` : ""}</code>
+          ${assessment ? `<span class="badge ${assessment.classification === "behavior" ? "risk-medium" : "st-open"}">${esc(assessmentNames[assessment.classification] || assessmentNames.unclear)}</span>` : ""}
+        </div>
       </div>
       <div class="list-sub">${esc(e.detail)}</div>
-    </div>`).join("");
+      ${assessment ? `<div class="assessment-note"><span>${esc(assessment.rationale)}</span>${assessment.quote ? `<blockquote>「${esc(assessment.quote)}」</blockquote>` : ""}</div>` : ""}
+    </div>`;
+  }).join("");
   const semanticHtml = (inc.semantic_evidence || []).length ? `
     <div class="ev-row"><strong>${state.lang === "zh" ? "AI 語意證據句" : "AI semantic evidence"}</strong>
       <ul>${inc.semantic_evidence.map((s) => `<li>${esc(s)}</li>`).join("")}</ul>
     </div>` : "";
+  const assessmentNoteHtml = (inc.evidence_assessments || []).length
+    ? `<div class="list-sub">${state.lang === "zh" ? "AI 上下文判讀僅根據節錄內容；「行為線索」不代表檔案曾經執行。" : "Context labels reflect the excerpt only; an action/behavior label does not prove the file ran."}</div>`
+    : "";
   const delta = inc.final_score - inc.rule_score;
   const deltaLabel = delta >= 0 ? `+${delta}` : `${delta}`;
   const isZh = state.lang === "zh";
@@ -785,6 +807,7 @@ function renderTechDetails(inc) {
       <summary><span>${esc(t("tech_details"))}</span><span class="chev">▾</span></summary>
       <div class="stack-xs">
         ${traceHtml}
+        ${assessmentNoteHtml}
         ${semanticHtml}
         ${inc.sha256 ? `<div class="list-sub mono truncate">SHA-256: ${esc(inc.sha256)}</div>` : ""}
         ${evHtml}

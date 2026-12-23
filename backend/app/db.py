@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS incidents (
     ai_impact        TEXT,
     threat_reasons_json TEXT NOT NULL DEFAULT '[]',
     semantic_evidence_json TEXT NOT NULL DEFAULT '[]',
+    evidence_assessments_json TEXT NOT NULL DEFAULT '[]',
     metadata_json TEXT NOT NULL DEFAULT '{}',
     action_steps_json   TEXT NOT NULL DEFAULT '[]',
     post_click_steps_json TEXT NOT NULL DEFAULT '[]',
@@ -142,6 +143,7 @@ def init_db() -> None:
         _ensure_column(conn, "incidents", "post_click_steps_json", "TEXT NOT NULL DEFAULT '[]'")
         _ensure_column(conn, "incidents", "explanations_json", "TEXT NOT NULL DEFAULT '{}'")
         _ensure_column(conn, "incidents", "semantic_evidence_json", "TEXT NOT NULL DEFAULT '[]'")
+        _ensure_column(conn, "incidents", "evidence_assessments_json", "TEXT NOT NULL DEFAULT '[]'")
         _ensure_column(conn, "incidents", "metadata_json", "TEXT NOT NULL DEFAULT '{}'")
         _ensure_column(conn, "incidents", "script_summary", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "incidents", "source_url", "TEXT NOT NULL DEFAULT ''")

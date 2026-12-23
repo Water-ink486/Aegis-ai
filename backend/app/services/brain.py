@@ -31,7 +31,8 @@ SECURITY_SYSTEM_PROMPT = """你是 AEGIS AI 的威脅分析核心（BRAIN）。
 4. 評估混合中英文的詐騙語氣與結構，例如催促、稀缺、離開平台聯絡、不合理報酬、假客服或投資群組；只能依具體跡象提出有限 risk_adjustment，並把原文中的短證據句放入 semantic_evidence。
 5. 分析文件時要參考不同段落的上下文；將教學、作業、程式碼註解、引用範例中的安全術語，與實際執行行為／對外誘導分開判斷。單獨出現指令名稱、網址或安全術語不能當成惡意證據。
 6. 若提供的是節錄或抽樣內容，不得假裝看過完整檔案；說明判斷依據與不確定性。只有證據不足時，risk_adjustment 應為 0 或負值。
-7. 你沒有任何執行系統指令或刪除檔案的權限，只能輸出符合 JSON Schema 的純 JSON 物件（繁體中文說明）。
+7. 對最多 8 個 evidence rule_id 做上下文判讀：classification 只能是 behavior（內容確實描述或執行該行為）、description（一般討論／說明）、quoted_example（引用、作業或教學範例）、unclear（上下文不足）。每項都要引用 excerpt 中逐字存在的短句；沒有可靠原文就省略該項。
+8. 你沒有任何執行系統指令或刪除檔案的權限，只能輸出符合 JSON Schema 的純 JSON 物件（繁體中文說明）。
 
 輸出 JSON 欄位：
 {
@@ -44,6 +45,7 @@ SECURITY_SYSTEM_PROMPT = """你是 AEGIS AI 的威脅分析核心（BRAIN）。
   "injection_suspected": true/false,
   "confidence": 0.0 到 1.0,
   "semantic_evidence": ["引用外部內容中的具體證據句子，沒有就空陣列"],
+  "evidence_assessments": [{"rule_id":"必須是輸入 evidence 中的規則 ID","classification":"behavior|description|quoted_example|unclear","rationale":"上下文判斷理由","quote":"excerpt 中逐字存在的原文"}],
   "explanations": {
     "general": "給一般使用者的一句白話說明",
     "senior": "長輩看得懂的大字版摘要",
@@ -422,7 +424,7 @@ def analyze_evidence(
         "target_label": scan.target_label,
         "rule_score": scan.rule_score,
         "rule_prompt_injection": scan.prompt_injection,
-        "evidence": [e.model_dump() for e in scan.evidence],
+        "evidence": [e.model_dump() for e in scan.evidence[:8]],
         "document_context": {
             "extractor": document_context.get("extractor", "scanner-excerpt"),
             "extracted_characters": document_context.get("character_count", context_chars),
@@ -463,6 +465,24 @@ def analyze_evidence(
             sentence for sentence in result.semantic_evidence[:5]
             if sentence.strip() and sentence.strip() in source_text
         ]
+        allowed_rule_ids = {item.rule_id for item in scan.evidence[:8]}
+        redacted_excerpt, _ = redact_pii(scan.excerpt[:8000])
+        seen_assessments: set[str] = set()
+        verified_assessments = []
+        for item in result.evidence_assessments:
+            quote = item.quote.strip()
+            if (
+                item.rule_id not in allowed_rule_ids
+                or item.rule_id in seen_assessments
+                or not quote
+                or quote not in redacted_excerpt
+            ):
+                continue
+            seen_assessments.add(item.rule_id)
+            verified_assessments.append(item)
+            if len(verified_assessments) == 8:
+                break
+        result.evidence_assessments = verified_assessments
         if not result.explanations.general:
             result.explanations.general = result.plain_summary.split("。", 1)[0] + "。"
         if not result.explanations.senior:

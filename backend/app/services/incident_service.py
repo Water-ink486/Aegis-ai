@@ -93,6 +93,7 @@ def row_to_incident(row: Any, quarantine_item_id: str | None = None) -> Incident
     evidence_raw = json.loads(row["evidence_json"])
     reasons_raw = json.loads(row["threat_reasons_json"] or "[]")
     semantic_raw = json.loads(row["semantic_evidence_json"] if "semantic_evidence_json" in row.keys() and row["semantic_evidence_json"] else "[]")
+    assessments_raw = json.loads(row["evidence_assessments_json"] if "evidence_assessments_json" in row.keys() and row["evidence_assessments_json"] else "[]")
     steps_raw = json.loads(row["action_steps_json"] or "[]")
     post_click_raw = json.loads(row["post_click_steps_json"] if "post_click_steps_json" in row.keys() and row["post_click_steps_json"] else "[]")
     explanations_raw = json.loads(row["explanations_json"] if "explanations_json" in row.keys() and row["explanations_json"] else "{}")
@@ -120,6 +121,7 @@ def row_to_incident(row: Any, quarantine_item_id: str | None = None) -> Incident
         ai_impact=row["ai_impact"] or "",
         threat_reasons=reasons_raw,
         semantic_evidence=semantic_raw,
+        evidence_assessments=assessments_raw,
         action_steps=steps_raw,
         post_click_steps=post_click_raw,
         suggested_action=row["suggested_action"],
@@ -181,11 +183,11 @@ def run_incident_pipeline(
             INSERT INTO incidents (
                 id, source, target_type, target_label, target_path, sha256,
                 rule_score, final_score, risk_level, prompt_injection,
-                evidence_json, ai_summary, ai_impact, threat_reasons_json, semantic_evidence_json, metadata_json,
+                evidence_json, ai_summary, ai_impact, threat_reasons_json, semantic_evidence_json, evidence_assessments_json, metadata_json,
                 action_steps_json, post_click_steps_json, explanations_json, suggested_action, ai_provider,
                 ai_confidence, pii_redacted_count, feedback_adjustment, script_summary, source_url,
                 status, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)
             """,
             (
                 incident_id,
@@ -203,6 +205,7 @@ def run_incident_pipeline(
                 analysis.potential_impact,
                 json.dumps(list(dict.fromkeys(analysis.threat_reasons + analysis.semantic_evidence)), ensure_ascii=False),
                 json.dumps(analysis.semantic_evidence, ensure_ascii=False),
+                json.dumps([item.model_dump() for item in analysis.evidence_assessments], ensure_ascii=False),
                 json.dumps(stored_metadata, ensure_ascii=False),
                 json.dumps(analysis.action_steps, ensure_ascii=False),
                 json.dumps(post_click, ensure_ascii=False),
