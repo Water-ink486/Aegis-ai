@@ -341,6 +341,25 @@ function setDashboardActionLoading(btn, loading, label) {
   }
 }
 
+let dashboardActionToastTimer = null;
+
+function showDashboardActionToast(message, type = "running") {
+  const toast = $("#liveToast");
+  if (!toast) return;
+  if (dashboardActionToastTimer) clearTimeout(dashboardActionToastTimer);
+  const icon = type === "running"
+    ? `<span class="btn-spinner toast-spinner" aria-hidden="true"></span>`
+    : type === "success"
+      ? `<span class="toast-status-icon">✓</span>`
+      : `<span class="toast-status-icon toast-status-error">!</span>`;
+  toast.innerHTML = `<span class="toast-action-status">${icon}<strong>${esc(message)}</strong></span>`;
+  toast.className = `toast toast-${type}`;
+  toast.classList.remove("hidden");
+  if (type !== "running") {
+    dashboardActionToastTimer = setTimeout(() => toast.classList.add("hidden"), 4500);
+  }
+}
+
 function localizePostureCheck(check) {
   if (state.lang === "zh") return check;
   const labels = {
@@ -417,7 +436,11 @@ function localizeFallbackIncident(inc) {
 }
 
 /* ---------- OVERVIEW ---------- */
-async function loadDashboard(refresh = false) {
+async function loadDashboard(refresh = false, quiet = false, focusActionId = "") {
+  const dashboardContent = $("#dashboardContent");
+  const disclosureState = quiet
+    ? Array.from(dashboardContent.querySelectorAll("details"), (item) => item.open)
+    : [];
   const [data, guard, daily, cfg, analytics] = await Promise.all([
     api(refresh ? "/api/dashboard/refresh" : "/api/dashboard", refresh ? { method: "POST" } : {}),
     api("/api/guard/status").catch(() => ({ checked_urls: 0, blocked_urls: 0 })),
@@ -523,7 +546,13 @@ async function loadDashboard(refresh = false) {
     : (heroState === "good" ? "PROTECTED" : heroState === "warn" ? "ATTENTION" : "ALERT");
   const modeLabel = ({ observe: t("mode_observe"), notify: t("mode_notify"), auto: t("mode_auto") })[cfg.response_mode] || cfg.response_mode || "notify";
 
-  $("#dashboardContent").innerHTML = `
+  const focusedActionId = quiet && ["heroQuickScan", "heroRefresh"].includes(focusActionId)
+    ? focusActionId
+    : quiet && ["heroQuickScan", "heroRefresh"].includes(document.activeElement?.id)
+      ? document.activeElement.id
+      : "";
+  if (quiet) dashboardContent.classList.add("dashboard-refreshing");
+  dashboardContent.innerHTML = `
     <div class="card hero anim-rise">
       <div class="hero-left">
         <div class="score-ring">
@@ -651,15 +680,22 @@ async function loadDashboard(refresh = false) {
       </div>
     </details>
   `;
+  if (quiet) {
+    dashboardContent.querySelectorAll("details").forEach((item, index) => {
+      if (index < disclosureState.length) item.open = disclosureState[index];
+    });
+    if (focusedActionId) document.getElementById(focusedActionId)?.focus({ preventScroll: true });
+  }
 
   requestAnimationFrame(() => {
     const ring = $("#heroRingCircle");
     if (ring) ring.style.strokeDashoffset = String(offset);
+    if (quiet) requestAnimationFrame(() => dashboardContent.classList.remove("dashboard-refreshing"));
   });
-  animateNumber($("#heroScoreNum"), data.health_score, 700);
-  animateNumber($("#kpiWebNum"), guard.checked_urls || 0, 520);
-  animateNumber($("#kpiOpenNum"), data.open_high_risk, 520);
-  animateNumber($("#kpiVaultNum"), data.quarantine_count, 520);
+  animateNumber($("#heroScoreNum"), data.health_score, quiet ? 0 : 700);
+  animateNumber($("#kpiWebNum"), guard.checked_urls || 0, quiet ? 0 : 520);
+  animateNumber($("#kpiOpenNum"), data.open_high_risk, quiet ? 0 : 520);
+  animateNumber($("#kpiVaultNum"), data.quarantine_count, quiet ? 0 : 520);
 
   $("#heroGoScan").onclick = () => switchPage("scan");
   if ($("#dashPrivacyBtn")) $("#dashPrivacyBtn").onclick = openSettings;
@@ -672,29 +708,20 @@ async function loadDashboard(refresh = false) {
   $("#heroQuickScan").onclick = async () => {
     const btn = $("#heroQuickScan");
     const refreshBtn = $("#heroRefresh");
-    const notice = $("#quickScanNotice");
     setDashboardActionLoading(btn, true, state.lang === "zh" ? "正在體檢…" : "Checking…");
+    showDashboardActionToast(state.lang === "zh" ? "正在執行一鍵體檢…" : "Running quick checkup…", "running");
     if (refreshBtn) refreshBtn.disabled = true;
-    if (notice) {
-      notice.textContent = state.lang === "zh" ? "正在檢查最新檔案與系統風險…" : "Checking recent files and system risks…";
-      notice.className = "action-progress mt-xs";
-      notice.classList.remove("hidden");
-    }
     try {
       const res = await api("/api/dashboard/quick-scan", { method: "POST" });
-      await loadDashboard(false);
-      const nextNotice = $("#quickScanNotice");
-      if (nextNotice) {
-        nextNotice.textContent = state.lang === "zh"
-          ? `已完成快速體檢：檢查 ${res.scanned_files} 個最新檔案，發現 ${res.threats_found} 個可疑項目。`
-          : `Quick checkup done: scanned ${res.scanned_files} recent files, found ${res.threats_found} suspicious items.`;
-        nextNotice.className = "list-sub mt-xs";
-      }
+      await loadDashboard(false, true, "heroQuickScan");
+      showDashboardActionToast(
+        state.lang === "zh"
+          ? `體檢完成：${res.threats_found} 個可疑項目`
+          : `Checkup complete: ${res.threats_found} suspicious items`,
+        "success"
+      );
     } catch (err) {
-      if (notice) {
-        notice.textContent = state.lang === "zh" ? "體檢失敗，請稍後再試。" : "Checkup failed. Please try again.";
-        notice.className = "alert alert-error mt-xs";
-      }
+      showDashboardActionToast(state.lang === "zh" ? "體檢失敗，請稍後再試" : "Checkup failed", "error");
     } finally {
       setDashboardActionLoading(btn, false, t("btn_quick_scan"));
       if (refreshBtn) refreshBtn.disabled = false;
@@ -703,23 +730,16 @@ async function loadDashboard(refresh = false) {
   $("#heroRefresh").onclick = async () => {
     const btn = $("#heroRefresh");
     const quickBtn = $("#heroQuickScan");
-    const notice = $("#quickScanNotice");
-    setDashboardActionLoading(btn, true, state.lang === "zh" ? "正在重新檔查…" : "Re-checking…");
+    setDashboardActionLoading(btn, true, state.lang === "zh" ? "正在重新檢查…" : "Re-checking…");
+    showDashboardActionToast(state.lang === "zh" ? "正在重新檢查系統狀態…" : "Re-checking system status…", "running");
     if (quickBtn) quickBtn.disabled = true;
-    if (notice) {
-      notice.textContent = state.lang === "zh" ? "正在重新讀取系統與安全狀態…" : "Refreshing system and security status…";
-      notice.className = "action-progress mt-xs";
-      notice.classList.remove("hidden");
-    }
     try {
-      await loadDashboard(true);
+      await loadDashboard(true, true, "heroRefresh");
+      showDashboardActionToast(state.lang === "zh" ? "系統狀態已重新檢查" : "System status rechecked", "success");
     } catch (err) {
       setDashboardActionLoading(btn, false, t("btn_recheck"));
       if (quickBtn) quickBtn.disabled = false;
-      if (notice) {
-        notice.textContent = state.lang === "zh" ? "重新檢查失敗，請稍後再試。" : "Re-check failed. Please try again.";
-        notice.className = "alert alert-error mt-xs";
-      }
+      showDashboardActionToast(state.lang === "zh" ? "重新檢查失敗" : "Re-check failed", "error");
     }
   };
   $("#heroToggleWatch").onclick = async () => { await api("/api/monitor/toggle", { method: "POST" }); loadDashboard(); };

@@ -429,6 +429,32 @@ code {
   color: var(--text-strong); font-size: 13px; box-shadow: var(--shadow);
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
 }
+.toast-running,
+.toast-success,
+.toast-error {
+  position: fixed; top: 76px; right: 22px; z-index: 80;
+  width: min(360px, calc(100vw - 44px)); margin: 0;
+  border-width: 1px;
+  animation: toastSlide 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.toast-running { border-color: var(--accent-ring); background: color-mix(in srgb, var(--surface) 96%, var(--accent)); }
+.toast-success { border-color: rgba(52, 211, 153, 0.48); background: color-mix(in srgb, var(--surface) 94%, var(--good)); }
+.toast-error { border-color: rgba(244, 63, 94, 0.48); background: color-mix(in srgb, var(--surface) 94%, var(--bad)); }
+.toast-action-status { display: inline-flex; align-items: center; gap: 9px; }
+.toast-spinner { width: 15px; height: 15px; flex-basis: 15px; border-width: 2px; }
+.toast-status-icon {
+  display: inline-grid; place-items: center; width: 18px; height: 18px;
+  border-radius: 50%; background: var(--good); color: #052e20; font-weight: 850;
+}
+.toast-status-error { background: var(--bad); color: #fff; }
+#dashboardContent.dashboard-refreshing .anim-rise,
+#dashboardContent.dashboard-refreshing .ring-progress,
+#dashboardContent.dashboard-refreshing .ico,
+#dashboardContent.dashboard-refreshing .ico-breathe,
+#dashboardContent.dashboard-refreshing .ico-alert-wiggle {
+  animation: none !important;
+  transition: none !important;
+}
 
 /* Modal & Drawer */
 .modal-backdrop {
