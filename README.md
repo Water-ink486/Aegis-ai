@@ -25,7 +25,7 @@ Most "AI antivirus" demos blindly send raw text/files to an LLM and ask *"is thi
 
 ## AI Explanations, Rule Review, and Reports
 
-New scan results follow the selected UI language, including local rule-only explanations when cloud AI is unavailable. Existing incidents retain the language used when they were created. Results can include plain-language, large-text, and technical explanations, plus evidence-linked semantic analysis.
+New and background scan results follow the most recently selected UI language, including local rule-only explanations when cloud AI is unavailable. Existing incidents display generated summaries and rule evidence in the selected language where possible; quoted source evidence remains in its original language. Results can include plain-language, large-text, and technical explanations, plus evidence-linked semantic analysis.
 
 **Local-first file analysis:** Text, source files, DOCX/PPTX/XLSX, and text-based PDFs are extracted locally with bounded limits. Long documents are sampled; they are not uploaded in full. With cloud AI consent, up to 8,000 characters of representative text may be sent after common email addresses, phone numbers, local paths, and URL query values are masked. Without consent, extracted text stays local and only local rules are used. The AI is instructed to distinguish coursework, quoted examples, and code references from actual behavior.
 

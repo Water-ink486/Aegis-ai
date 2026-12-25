@@ -4,14 +4,14 @@ import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api import dashboard, guard, incidents, monitor, quarantine, review, scan, settings as settings_api
 from app.config import SAMPLES_DIR, settings
-from app.db import get_conn, get_setting, init_db
+from app.db import get_conn, get_setting, init_db, set_setting
 from app.services.input_monitors import optional_input_monitor
 from app.services.watcher import watcher_manager
 
@@ -62,6 +62,16 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def remember_ui_language(request: Request, call_next):
+    requested_language = request.headers.get("x-aegis-language", "").lower()
+    language = "en" if requested_language.startswith("en") else "zh" if requested_language.startswith("zh") else ""
+    if language and request.url.path.startswith("/api/") and get_setting("ui_language") != language:
+        set_setting("ui_language", language)
+    return await call_next(request)
+
 
 app.include_router(dashboard.router)
 app.include_router(guard.router)

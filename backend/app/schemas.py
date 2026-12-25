@@ -80,6 +80,7 @@ class IncidentResponse(BaseModel):
     action_steps: list[str]
     suggested_action: SuggestedAction
     ai_provider: str
+    analysis_language: str = "zh"
     ai_confidence: float
     pii_redacted_count: int = 0
     feedback_adjustment: int = 0

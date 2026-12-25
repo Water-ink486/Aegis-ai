@@ -98,6 +98,7 @@ def row_to_incident(row: Any, quarantine_item_id: str | None = None) -> Incident
     steps_raw = json.loads(row["action_steps_json"] or "[]")
     post_click_raw = json.loads(row["post_click_steps_json"] if "post_click_steps_json" in row.keys() and row["post_click_steps_json"] else "[]")
     explanations_raw = json.loads(row["explanations_json"] if "explanations_json" in row.keys() and row["explanations_json"] else "{}")
+    metadata_raw = json.loads(row["metadata_json"] or "{}")
     pii_cnt = int(row["pii_redacted_count"]) if "pii_redacted_count" in row.keys() and row["pii_redacted_count"] is not None else 0
     fb_adj = int(row["feedback_adjustment"]) if "feedback_adjustment" in row.keys() and row["feedback_adjustment"] is not None else 0
     file_action_eligible = (
@@ -127,6 +128,7 @@ def row_to_incident(row: Any, quarantine_item_id: str | None = None) -> Incident
         post_click_steps=post_click_raw,
         suggested_action=row["suggested_action"],
         ai_provider=row["ai_provider"],
+        analysis_language=metadata_raw.get("analysis_language", "zh"),
         ai_confidence=float(row["ai_confidence"]),
         pii_redacted_count=pii_cnt,
         feedback_adjustment=fb_adj,
@@ -178,9 +180,12 @@ def run_incident_pipeline(
     *,
     source: str,
     source_url: str = "",
-    language: str = "zh",
+    language: str | None = None,
 ) -> IncidentResponse:
     """DETECT -> ANALYZE -> DECIDE -> RESPOND (3-level policy; AI never executes directly)."""
+    if language is None:
+        language = get_setting("ui_language", "zh")
+    language = "en" if language == "en" else "zh"
     existing = _find_open_automatic_file_incident(scan, source)
     if existing:
         return existing
@@ -199,13 +204,14 @@ def run_incident_pipeline(
         analysis=analysis,
         feedback_discount=raw_discount,
     )
-    post_click = build_post_click_steps(scan.target_type, final_score)
-    script_summary = summarize_script_behavior(scan.target_label, scan.excerpt) if scan.target_type == "file" else ""
+    post_click = build_post_click_steps(scan.target_type, final_score, language=language)
+    script_summary = summarize_script_behavior(scan.target_label, scan.excerpt, language=language) if scan.target_type == "file" else ""
 
     incident_id = str(uuid.uuid4())
     now = utc_now_iso()
     stored_metadata = dict(scan.metadata)
     stored_metadata["redacted_excerpt"] = redact_pii(scan.excerpt[:600])[0]
+    stored_metadata["analysis_language"] = language
     if source_url:
         stored_metadata["source_url"] = source_url
 

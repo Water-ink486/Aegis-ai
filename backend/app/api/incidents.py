@@ -12,7 +12,7 @@ from fastapi import APIRouter, File, Header, HTTPException, Query, Request, Uplo
 from fastapi.responses import JSONResponse, PlainTextResponse
 
 from app import config as app_config
-from app.db import get_conn, log_audit, utc_now_iso, verify_audit_chain
+from app.db import get_conn, get_setting, log_audit, utc_now_iso, verify_audit_chain
 from app.api.scan import _check_upload_rate, _cleanup_uploads
 from app.schemas import (
     AssistantChatRequest,
@@ -46,7 +46,11 @@ def analyze_script(payload: ScriptAnalysisRequest) -> ScriptAnalysisResponse:
     suffix = payload.filename.rsplit(".", 1)[-1].lower() if "." in payload.filename else ""
     if suffix not in {"ps1", "bat", "js", "vbs"}:
         raise HTTPException(status_code=415, detail="僅支援 .ps1、.bat、.js、.vbs 文字腳本。")
-    analysis, provider, redacted = explain_script(payload.filename, payload.content)
+    analysis, provider, redacted = explain_script(
+        payload.filename,
+        payload.content,
+        language=get_setting("ui_language", "zh"),
+    )
     return ScriptAnalysisResponse(analysis=analysis, provider=provider, pii_redacted_count=redacted)
 
 
@@ -538,6 +542,7 @@ def submit_incident_feedback(
                 evidence=[item.model_dump() for item in detail.evidence],
                 existing_summary=detail.ai_summary,
                 excerpt=str(feedback_metadata.get("redacted_excerpt") or ""),
+                language=get_setting("ui_language", "zh"),
             )
         if suggestion is not None:
             suggestion_id = str(uuid.uuid4())

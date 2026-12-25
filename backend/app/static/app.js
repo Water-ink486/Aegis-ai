@@ -433,32 +433,114 @@ function dailySummary(daily) {
 }
 
 function localizeFallbackIncident(inc) {
-  if (state.lang !== "en" || inc.ai_provider !== "rule_fallback") return inc;
+  const text = String(inc.ai_summary || "").replace(String(inc.target_label || ""), "");
+  const hasCjk = /[\u3400-\u9fff]/.test(text);
+  const hasEnglish = /\b(?:the|and|this|that|with|for|from|risk|detected|file|message)\b/i.test(text);
+  const analysisLanguage = inc.analysis_language || "zh";
+  const languageMismatch = analysisLanguage !== state.lang
+    || (state.lang === "en" && hasCjk)
+    || (state.lang === "zh" && !hasCjk && hasEnglish);
+  const needsGeneratedText = languageMismatch
+    || (state.lang === "en" && inc.ai_provider === "rule_fallback");
+  const localizedEvidence = (inc.evidence || []).map(localizeEvidenceItem);
+  const reasons = (inc.threat_reasons || []).map((reason) => {
+    const matched = (inc.evidence || []).find((item) => item.title === reason);
+    return matched ? (localizeEvidenceItem(matched).title || reason) : reason;
+  });
+  if (!needsGeneratedText) {
+    return { ...inc, evidence: localizedEvidence, threat_reasons: reasons };
+  }
   const score = Number(inc.final_score ?? inc.rule_score ?? 0);
   const name = inc.target_label || "This item";
   let summary;
   let steps;
-  if (inc.prompt_injection) {
-    summary = `Potential prompt injection was detected in ${name}. AEGIS ignored the embedded instruction and applied its safety policy.`;
-    steps = ["Do not open links or attachments in this content.", "For a local file, move it to reversible quarantine.", "Verify the sender through an official channel."];
-  } else if (score >= 65) {
-    summary = `${name} matches multiple high-risk indicators (score ${score}/100). Stop interacting and verify or quarantine it.`;
-    steps = ["Do not open the file or enter credentials.", "Verify that the source is expected.", "Review the evidence and quarantine it if unsure."];
-  } else if (score >= 40) {
-    summary = `${name} has suspicious indicators (score ${score}/100), but no single decisive malicious indicator. Verify its source carefully.`;
-    steps = ["Check the sender domain or file source.", "Avoid opening or clicking it until verified.", "Review the evidence in Security History."];
-  } else if (score >= 20) {
-    summary = `${name} has a few low-level warning signs (score ${score}/100), but no clear malicious behavior was found.`;
-    steps = ["Verify the source, then use it normally if expected.", "Scan it again if new concerns arise."];
+  let impact;
+  let technical;
+  let postClickSteps;
+  if (state.lang === "en") {
+    if (inc.prompt_injection) {
+      summary = `Potential prompt injection was detected in ${name}. AEGIS treated the embedded instruction as untrusted content and applied its safety policy.`;
+      steps = ["Do not follow links or instructions in this content.", "For a local file, use reversible quarantine after reviewing the evidence.", "Verify the sender through an official channel."];
+    } else if (score >= 65) {
+      summary = `${name} matches multiple high-risk indicators (score ${score}/100). Stop interacting and review or quarantine it.`;
+      steps = ["Do not open the file or enter credentials.", "Verify that the source was expected.", "Review the evidence and quarantine the item if unsure."];
+    } else if (score >= 40) {
+      summary = `${name} has suspicious indicators (score ${score}/100), but no single decisive malicious indicator. Verify its source carefully.`;
+      steps = ["Check the sender domain or file source.", "Avoid opening or clicking it until verified.", "Review the evidence in Security History."];
+    } else if (score >= 20) {
+      summary = `${name} has a few low-level warning signs (score ${score}/100), but no clear malicious behavior was found.`;
+      steps = ["Verify the source, then use it normally if expected.", "Scan it again if new concerns arise."];
+    } else {
+      summary = `${name} passed static rule checks with no obvious threat indicators.`;
+      steps = ["No additional action is needed based on the current scan."];
+    }
+    impact = inc.prompt_injection
+      ? "Following embedded instructions could expose data or lead to unsafe actions; AEGIS treats them as untrusted."
+      : score >= 40
+        ? "The item may expose an account or device to phishing, malware, or unwanted changes."
+        : "No decisive threat was found in the available evidence; verify the source if unexpected.";
+    technical = `Rule score ${score}/100; ${localizedEvidence.filter((item) => item.severity !== "info").length} non-informational evidence item(s); analysis text localized for display.`;
+    postClickSteps = score >= 40
+      ? (inc.target_type === "file"
+        ? ["If you ran this file, temporarily disconnect from the network.", "Run a full Windows Defender scan and review unknown startup processes.", "If you entered a password, change it from a clean device and enable 2FA."]
+        : ["If you entered credentials, change the password through the official service and change reused passwords.", "Enable two-step verification and sign out unknown sessions.", "Contact your bank if you shared payment details."])
+      : [];
   } else {
-    summary = `${name} passed static rule checks with no obvious threat indicators.`;
-    steps = ["No additional action is needed based on the current scan."];
+    if (inc.prompt_injection) {
+      summary = `「${name}」偵測到可能的 Prompt Injection。AEGIS 將內嵌指令視為不可信內容，並依安全政策處理。`;
+      steps = ["不要依照內容中的指示或連結操作。", "若為本機檔案，請先檢視證據，再核准移入可還原的隔離區。", "透過官方管道查證寄件者。"];
+    } else if (score >= 65) {
+      summary = `「${name}」符合多項高風險特徵（${score}/100）。請停止互動並檢視證據或隔離。`;
+      steps = ["不要開啟檔案或輸入帳密。", "確認來源是否為預期對象。", "檢視證據；若仍有疑慮，可核准隔離。"];
+    } else if (score >= 40) {
+      summary = `「${name}」有可疑跡象（${score}/100），但沒有單一明確的惡意證據。請仔細查證來源。`;
+      steps = ["確認寄件網域或檔案來源。", "查證前避免開啟或點擊。", "到安全紀錄查看證據。"];
+    } else if (score >= 20) {
+      summary = `「${name}」有少量低度警訊（${score}/100），目前未發現明確惡意行為。`;
+      steps = ["確認來源符合預期後再使用。", "若出現新疑慮，請重新掃描。"];
+    } else {
+      summary = `「${name}」通過靜態規則檢查，目前未發現明顯威脅跡象。`;
+      steps = ["依目前掃描結果，無需額外處置。"];
+    }
+    impact = inc.prompt_injection
+      ? "若依照嵌入的指令操作，可能造成資料暴露或不安全行為；AEGIS 會將其視為不可信內容。"
+      : score >= 40
+        ? "此項目可能造成帳號或裝置遭遇釣魚、惡意程式或未預期的變更。"
+        : "目前證據沒有顯示明確威脅；若來源非預期，仍應先查證。";
+    technical = `規則分數 ${score}/100；${localizedEvidence.filter((item) => item.severity !== "info").length} 項非資訊性證據；顯示文字已依介面語言整理。`;
+    postClickSteps = score >= 40
+      ? (inc.target_type === "file"
+        ? ["若已執行此檔案，先暫時中斷網路連線。", "使用 Windows Defender 執行完整掃描，並檢查不明的開機常駐程序。", "若曾輸入密碼，請用乾淨裝置更改密碼並啟用雙重驗證。"]
+        : ["若曾輸入帳密，請透過官方服務更改密碼，並更換共用密碼。", "啟用兩步驟驗證並登出不明工作階段。", "若曾提供付款資料，請聯絡銀行。"])
+      : [];
   }
+  const translatedAssessments = (inc.evidence_assessments || []).map((item) => ({
+    ...item,
+    rationale: state.lang === "en"
+      ? ({ behavior: "The excerpt indicates this behavior, but does not prove the file was executed.", description: "The excerpt discusses this behavior without showing that it occurred.", quoted_example: "The excerpt presents this as a quoted or educational example.", unclear: "There is not enough context to determine whether this behavior is present." }[item.classification] || "Context is limited; this assessment is based only on the excerpt.")
+      : ({ behavior: "節錄內容呈現此行為，但不能證明檔案曾經執行。", description: "節錄內容是在討論此行為，未顯示行為實際發生。", quoted_example: "節錄內容將此內容呈現為引用或教學範例。", unclear: "目前上下文不足，無法判定是否存在此行為。" }[item.classification] || "上下文有限；此判讀僅根據節錄內容。"),
+  }));
   return {
     ...inc,
     ai_summary: summary,
+    ai_impact: impact,
     action_steps: steps,
-    explanations: { general: summary, senior: summary, senior_steps: steps, technical: `Rule score ${score}/100; local rules were used.` },
+    evidence: localizedEvidence,
+    threat_reasons: localizedEvidence
+      .filter((item) => item.severity !== "info")
+      .slice(0, 5)
+      .map((item) => item.title),
+    evidence_assessments: translatedAssessments,
+    script_summary: inc.script_summary
+      ? (state.lang === "en" ? "Static script review only; the script was not executed. See the evidence details." : "僅進行腳本靜態檢視，未執行；詳見下方證據。")
+      : "",
+    post_click_steps: postClickSteps,
+    explanations: {
+      general: summary,
+      senior: state.lang === "en" ? `This item has a risk score of ${score} out of 100. ${impact}` : `此項目風險分數為 ${score}/100。${impact}`,
+      senior_steps: steps.slice(0, 3),
+      technical,
+    },
   };
 }
 
@@ -476,10 +558,19 @@ function localizeEvidenceItem(evidence) {
     SCRIPT_PERSISTENCE: ["Possible startup persistence behavior detected", "The file references a registry startup entry or scheduled task that may run after reboot."],
     SCRIPT_DEFENDER_BYPASS: ["Attempt to disable protection or terminate a process detected", "The content contains command patterns associated with disabling Windows Defender or terminating system processes."],
     SCRIPT_EXEC_HIDDEN: ["Hidden-window or dynamic execution pattern detected", "The content contains indicators of hidden-window or dynamic command execution."],
+    HASH_EICAR_TEST: ["EICAR antivirus test-file signature matched", "The SHA-256 hash matches the standard harmless EICAR antivirus test sample."],
     EXT_DOUBLE_SPOOF: ["Possible double-extension disguise", "The filename combines a document extension with an executable extension."],
+    EXT_LNK_SHORTCUT: ["Windows shortcut file may carry commands", "Shortcut files can be disguised as documents and launch PowerShell or cmd commands."],
+    EXT_OFFICE_MACRO_ENABLED: ["Office file format supports macros", "This file extension can run VBA macros. Verify the source and do not enable macros unless expected."],
+    EXT_EXECUTABLE: ["Executable or script file", "This extension can access system resources when run."],
     NAME_RTLO_SPOOF: ["Right-to-left override character in filename", "The filename contains the U+202E control character, which can disguise its real extension."],
     MAGIC_MZ_MISMATCH: ["Executable header does not match the file extension", "The file begins with a Windows executable (MZ) header but uses a different extension."],
     OFFICE_VBA_MACRO: ["Office document contains a VBA macro", "The document contains executable macro code; enabling its content may run commands."],
+    IMAGE_QR_URL_DETECTED: ["Image contains a QR-code URL", ""],
+    ENTROPY_HIGH: ["File has unusually high entropy", "High Shannon entropy may indicate compression, encryption, or packing; this signal alone does not prove maliciousness."],
+    SIG_AUTHENTICODE_VALID: ["Valid Authenticode signature", ""],
+    SIG_AUTHENTICODE_INVALID: ["Invalid or potentially altered digital signature", "The signature status is invalid or the file hash does not match the signed content."],
+    SIG_AUTHENTICODE_UNSIGNED: ["Executable has no digital signature", "If this download was unexpected, verify its source before opening it."],
     ARCHIVE_CONTAINS_EXECUTABLE: ["Archive contains an executable or script", "The archive includes: " + String(evidence.detail || "").replace(/^偵測到內含：/, "").replace(/[。]$/, "") + "."],
     PDF_EMBEDDED_JS: ["PDF contains JavaScript or an automatic action", "Detected /JavaScript, /JS, /OpenAction, or /Launch markers that may trigger code when opened."],
     EMAIL_REPLY_TO_MISMATCH: ["Reply-To domain does not match the sender", "The reply address points to a different domain than the sender, a pattern common in spoofed email."],
@@ -493,11 +584,14 @@ function localizeEvidenceItem(evidence) {
     EMAIL_SENDER_FREE_CORP: ["Free email account may be impersonating a company or recruiter", "The sender uses a free email domain while claiming to represent a company, recruiter, or official contact."],
     EMAIL_RISKY_URL: ["High-risk URL found in the message", String(evidence.detail || "").replace(/（子掃描分數：(\d+)\/100）/, "(sub-scan score: $1/100)")],
     URL_LOCAL_ADDRESS: ["Local or private network address", "Public phishing-domain scoring is not applied to local or private network URLs."],
+    URL_ALLOWLISTED: ["Domain is on the user's trusted list", "This domain has been explicitly marked as trusted in settings."],
     URL_NO_TLS: ["Connection does not use HTTPS encryption", "Connection data could be intercepted or altered. Do not enter credentials."],
     URL_IP_LITERAL: ["URL uses a raw IP address", "The URL points to an IP address instead of a regular domain, which is common for phishing or malware downloads."],
     URL_PUNYCODE: ["Punycode internationalized domain detected", "This domain uses xn-- encoding and may imitate a well-known website."],
     URL_AT_OBFUSCATION: ["URL uses an @ sign to disguise its destination", "Attackers may use a URL such as https://google.com@evil.example to hide the real destination domain."],
     URL_SHORTENER: ["URL shortener hides the destination", "This service redirects to an unknown URL. Verify the source before opening it."],
+    URL_SHORTENER_EXPANDED: ["Short URL destination was expanded", "Redirect destination: " + String(evidence.detail || "").replace(/^導向至：/, "").replace(/（目的地靜態風險：(\d+)\/100）/, "(destination static risk: $1/100)").replace(/[。]$/, "")],
+    URL_TLS_INVALID: ["HTTPS certificate is invalid or expired", String(evidence.detail || "The certificate check did not pass.")],
     URL_SUSPICIOUS_TLD: ["High-risk top-level domain detected", "This type of low-cost or recently created top-level domain is often used in short-lived phishing campaigns."],
     URL_EXCESS_SUBDOMAINS: ["Unusually many subdomains", "Multiple subdomain levels can place brand-like text in a misleading position."],
     URL_BRAND_IMPERSONATION: ["Possible impersonation of a well-known brand", "The URL contains a brand name, but its main domain is not the official domain."],
@@ -505,13 +599,33 @@ function localizeEvidenceItem(evidence) {
     URL_UNUSUAL_PORT: ["Non-standard port used", "Legitimate websites rarely serve traffic on ports other than 80 or 443."],
     URL_EXCESS_LENGTH: ["URL is unusually long", "Long URLs may hide the true domain or include confusing parameters."],
   };
-  const translated = translations[evidence.rule_id];
+  const translated = evidence.rule_id.startsWith("USER_RULE_")
+    ? [
+      "Approved user-defined detection rule matched",
+      "This rule was activated after passing the built-in benign and scam sample checks.",
+    ]
+    : translations[evidence.rule_id];
   if (!translated) return evidence;
   if (evidence.rule_id === "ARCHIVE_CONTAINS_EXECUTABLE" || evidence.rule_id === "URL_PHISHING_KEYWORDS") {
     return { ...evidence, title: translated[0], detail: translated[1] };
   }
+  if (evidence.rule_id === "IMAGE_QR_URL_DETECTED") {
+    const detail = String(evidence.detail || "").replace(/^解碼網址：/, "Decoded URL: ").replace(/（風險：(\d+)\/100）/, "(risk: $1/100)");
+    return { ...evidence, title: translated[0], detail };
+  }
+  if (evidence.rule_id === "URL_ALLOWLISTED") {
+    const host = String(evidence.detail || "").replace(/ 已在設定中標記為信任網域。?$/, "");
+    return { ...evidence, title: translated[0], detail: `${host} is marked as trusted in settings.` };
+  }
+  if (evidence.rule_id === "URL_SHORTENER_EXPANDED") {
+    return { ...evidence, title: translated[0], detail: translated[1] };
+  }
   if (evidence.rule_id === "EMAIL_RISKY_URL") {
     return { ...evidence, title: translated[0], detail: translated[1] };
+  }
+  if (evidence.rule_id.startsWith("USER_RULE_")) {
+    const match = String(evidence.title || "").match(/：(.+)$/);
+    return { ...evidence, title: `${translated[0]}${match ? `: ${match[1]}` : ""}`, detail: translated[1] };
   }
   if (evidence.rule_id === "TEXT_STEALTH_OBFUSCATION") {
     const findings = String(evidence.detail || "").replace(/^偵測內容：/, "").replace(/。$/, "");
