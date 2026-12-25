@@ -2,8 +2,9 @@
 
 [![AEGIS AI CI](https://github.com/Water-ink486/Aegis-ai/actions/workflows/ci.yml/badge.svg)](https://github.com/Water-ink486/Aegis-ai/actions/workflows/ci.yml)
 
-> **Your Computer. Your Guardian.**  
-> Built for **ForgeHacks** — an explainable, prompt-injection-resistant, human-in-the-loop personal AI security guardian (featuring **Adaption-ready memory/feedback** and **Kariaa Future of Work** recruitment-scam protection).
+> **An evidence-first security guardian for files, links, and messages. Deterministic policy prevents AI from overriding rule-confirmed prompt-injection findings. Quarantine is reversible and requires approval by default, with optional automatic quarantine for rule-confirmed critical files.**
+>
+> Built for **ForgeHacks**, featuring explainable analysis, **Adaption-ready memory/feedback**, and **Kariaa Future of Work** recruitment-scam protection.
 
 ---
 
@@ -16,7 +17,7 @@ Most "AI antivirus" demos blindly send raw text/files to an LLM and ask *"is thi
 1. **Evidence Engine Before LLM** — Deterministic static scanners produce verifiable evidence (`SHA-256`, double-extension spoofing, RTLO tricks, MZ magic-byte mismatch, Shannon entropy, Punycode/IDN homographs, fake job-offer signals, and prompt-injection patterns).
 2. **Zero-Execution AI Sandbox** — The AI Brain receives structured evidence wrapped in `<untrusted_context>` delimiters and must return a bounded JSON schema. It has **no permission** to run shell commands or delete files.
 3. **Prompt Injection Defense** — The Policy Gate locks `final_score >= 75` (`HIGH`) when deterministic rules detect an instruction-style prompt injection. LLM-only suspicion can raise the score but does not trigger the lock without rule corroboration, which reduces false positives on articles discussing injection.
-4. **Human-in-the-Loop Reversible Quarantine** — High-impact file actions require explicit user confirmation (`confirmed: true`). Files are moved to `backend/data/quarantine/<id>.quarantined` (never deleted) and restored only after **SHA-256 integrity verification**.
+4. **Reversible Quarantine** — In the default Notify mode, users must explicitly approve quarantine (`confirmed: true`). Files are moved to `backend/data/quarantine/<id>.quarantined` (never deleted) and restored only after **SHA-256 integrity verification**. Optional Auto mode can quarantine only rule-confirmed critical files in watched folders (rule score ≥85); the action can be undone within 10 minutes.
 5. **MEMORY → LEARN** — User feedback is recorded in SQLite. A missed-threat report can create an AI rule suggestion; a human must validate and activate it. Candidate phrases are checked against benign and scam samples first, and a benign match blocks activation. Active custom rules are applied to later email scans. Feedback and reports remain exportable as JSON/Markdown.
 6. **Read-Only Host Posture & Real-Time WATCH** — Reads Windows Defender, Firewall, and Startup entry counts without modifying OS settings, and monitors a folder in real time with `watchdog` + Server-Sent Events (SSE).
 
@@ -89,7 +90,7 @@ By default, AEGIS AI runs cleanly in deterministic `rule_fallback` mode so judge
 1. **Dashboard** — Show the live health score ring, read-only Windows Defender/Firewall/Startup checks, and risk distribution bar chart.
 2. **Threat Monitor (WATCH)** — Click **"Drop Harmless Test File"** to trigger a live `watchdog` + SSE toast alert in real time.
 3. **Scan Center (Kariaa Future of Work)** — Load the **"Prompt Injection Fake Offer"** email preset and run a scan. Highlight how AEGIS catches the hidden manipulation attempt and locks the risk level high.
-4. **File Quarantine → Recovery** — Scan `fake_offer_attachment.pdf.txt`, approve reversible quarantine, watch the Dashboard health score recover, then go to **History & Vault → Restore** (with SHA-256 verification).
+4. **File Quarantine → Recovery** — In the default Notify mode, scan `fake_offer_attachment.pdf.txt`, approve reversible quarantine, watch the Dashboard health score recover, then go to **History & Vault → Restore** (with SHA-256 verification).
 5. **MEMORY → LEARN** — Mark an event as `true_positive` / `false_positive`, open the **AI Assistant drawer** to ask *"為什麼判定危險？"*, and export the Markdown/JSON report.
 
 ---
