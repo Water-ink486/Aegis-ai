@@ -414,7 +414,8 @@ def test_cloud_prompt_uses_english_when_requested(monkeypatch):
     assert len(result.evidence_assessments) == 1
     assert result.evidence_assessments[0].rule_id == "CLEAN_STATIC_BASELINE"
     assert result.evidence_assessments[0].quote == "A normal weekly planning note."
-    assert "All user-facing text in the JSON must be in English." in seen[0]["messages"][0]["content"]
+    assert "Write every user-facing JSON value in English" in seen[0]["messages"][0]["content"]
+    assert "繁體中文說明" not in seen[0]["messages"][0]["content"]
     assert seen[0]["max_tokens"] == 900
 
 
