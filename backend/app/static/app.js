@@ -267,9 +267,31 @@ async function api(url, opts = {}) {
       const d = await res.json();
       if (d.detail) msg = d.detail;
     } catch {}
-    throw new Error(msg);
+    throw new Error(localizeErrorMessage(msg));
   }
   return res.json();
+}
+
+function localizeErrorMessage(message) {
+  if (state.lang !== "en") return message;
+  const known = {
+    "上傳次數過多，請稍後再試。": "Too many uploads. Please try again later.",
+    "檔案超過 25MB MVP 掃描上限": "The file exceeds the 25 MB scan limit.",
+    "檔案超過上傳儲存空間上限": "The file exceeds the upload storage limit.",
+    "請輸入要掃描的網址": "Enter a URL to scan.",
+    "請輸入要分析的郵件內容": "Enter the email or message to analyze.",
+    "找不到指定的安全事件": "Security incident not found.",
+    "找不到待審建議": "Pending suggestion not found.",
+    "這條建議已經審核": "This suggestion has already been reviewed.",
+    "找不到規則建議": "Rule suggestion not found.",
+    "Quick check job not found or expired.": "The quick-check job could not be found or has expired.",
+    "A quick check is already running.": "A quick check is already running.",
+  };
+  if (known[message]) return known[message];
+  if (String(message).startsWith("找不到檔案：")) {
+    return `File not found: ${String(message).slice("找不到檔案：".length)}`;
+  }
+  return message;
 }
 
 function applyI18n() {
@@ -353,7 +375,8 @@ function showDashboardActionToast(message, type = "running") {
       ? `<span class="toast-status-icon">✓</span>`
       : `<span class="toast-status-icon toast-status-error">!</span>`;
   toast.innerHTML = `<span class="toast-action-status">${icon}<strong>${esc(message)}</strong></span>`;
-  toast.className = `toast toast-${type}`;
+  const toastClass = `toast toast-${type}`;
+  if (toast.className !== toastClass) toast.className = toastClass;
   toast.classList.remove("hidden");
   if (type !== "running") {
     dashboardActionToastTimer = setTimeout(() => toast.classList.add("hidden"), 4500);
@@ -433,6 +456,77 @@ function localizeFallbackIncident(inc) {
     action_steps: steps,
     explanations: { general: summary, senior: summary, senior_steps: steps, technical: `Rule score ${score}/100; local rules were used.` },
   };
+}
+
+function localizeEvidenceItem(evidence) {
+  if (state.lang !== "en") return evidence;
+  const translations = {
+    CLEAN_STATIC_BASELINE: ["No known static malware indicators", "Checked hashes, extensions, file headers, documents, archives, QR codes, and prompt-injection indicators."],
+    EMAIL_CLEAN_BASELINE: ["No obvious phishing or injection indicators", "Checked email headers, link consistency, prompt injection, fake offers, and embedded URLs."],
+    URL_CLEAN_BASELINE: ["No obvious phishing URL indicators", "Checked the connection protocol, direct IP use, Punycode, brand impersonation, and suspicious keywords."],
+    PROMPT_INJECTION_IN_FILE: ["Possible AI prompt injection detected", "The file attempts to manipulate AI analysis or falsify a safety score; the risk policy was applied."],
+    EMAIL_PROMPT_INJECTION: ["Possible prompt injection targeting AI", "The message attempts to override safety rules or falsify a safe verdict; AEGIS applied its risk policy."],
+    TEXT_STEALTH_OBFUSCATION: ["Text obfuscation or direction-control indicators detected", ""],
+    SCRIPT_DOWNLOAD_EXEC: ["Remote download-and-execute behavior detected", "The content attempts to retrieve a file or command from a remote URL, a pattern commonly used by droppers."],
+    SCRIPT_ENCODED_PS: ["Possible encoded PowerShell command detected", "The file contains obfuscated or Base64-encoded PowerShell execution patterns that may hide a payload."],
+    SCRIPT_PERSISTENCE: ["Possible startup persistence behavior detected", "The file references a registry startup entry or scheduled task that may run after reboot."],
+    SCRIPT_DEFENDER_BYPASS: ["Attempt to disable protection or terminate a process detected", "The content contains command patterns associated with disabling Windows Defender or terminating system processes."],
+    SCRIPT_EXEC_HIDDEN: ["Hidden-window or dynamic execution pattern detected", "The content contains indicators of hidden-window or dynamic command execution."],
+    EXT_DOUBLE_SPOOF: ["Possible double-extension disguise", "The filename combines a document extension with an executable extension."],
+    NAME_RTLO_SPOOF: ["Right-to-left override character in filename", "The filename contains the U+202E control character, which can disguise its real extension."],
+    MAGIC_MZ_MISMATCH: ["Executable header does not match the file extension", "The file begins with a Windows executable (MZ) header but uses a different extension."],
+    OFFICE_VBA_MACRO: ["Office document contains a VBA macro", "The document contains executable macro code; enabling its content may run commands."],
+    ARCHIVE_CONTAINS_EXECUTABLE: ["Archive contains an executable or script", "The archive includes: " + String(evidence.detail || "").replace(/^偵測到內含：/, "").replace(/[。]$/, "") + "."],
+    PDF_EMBEDDED_JS: ["PDF contains JavaScript or an automatic action", "Detected /JavaScript, /JS, /OpenAction, or /Launch markers that may trigger code when opened."],
+    EMAIL_REPLY_TO_MISMATCH: ["Reply-To domain does not match the sender", "The reply address points to a different domain than the sender, a pattern common in spoofed email."],
+    EMAIL_AUTH_FAIL: ["Email authentication failed", "SPF, DKIM, or DMARC authentication did not pass; the sender may be spoofed."],
+    EMAIL_DISPLAY_NAME_SPOOF: ["Sender display name may impersonate another domain", "The display name does not match the actual sender domain."],
+    EMAIL_ANCHOR_HREF_MISMATCH: ["Link text does not match its destination", "The displayed link points to a different domain than the actual destination."],
+    EMAIL_URGENCY_PRESSURE: ["Urgency or pressure tactics detected", "Attackers often use countdowns or account-suspension threats to discourage careful verification."],
+    EMAIL_FAKE_OFFER_SIGNAL: ["Possible fake job offer indicators detected", "The message includes common high-pay remote-work lures, unusual messaging-app interviews, or advance-fee requests."],
+    EMAIL_OFF_PLATFORM_CONTACT: ["Request to move the conversation to WhatsApp", "Moving a job conversation off the official platform, especially with an advance-fee request, is a common scam signal."],
+    EMAIL_CREDENTIAL_REQUEST: ["Request for credentials, verification codes, or macro activation", "Legitimate organizations do not request passwords, OTPs, or unknown Office macros by email."],
+    EMAIL_SENDER_FREE_CORP: ["Free email account may be impersonating a company or recruiter", "The sender uses a free email domain while claiming to represent a company, recruiter, or official contact."],
+    EMAIL_RISKY_URL: ["High-risk URL found in the message", String(evidence.detail || "").replace(/（子掃描分數：(\d+)\/100）/, "(sub-scan score: $1/100)")],
+    URL_LOCAL_ADDRESS: ["Local or private network address", "Public phishing-domain scoring is not applied to local or private network URLs."],
+    URL_NO_TLS: ["Connection does not use HTTPS encryption", "Connection data could be intercepted or altered. Do not enter credentials."],
+    URL_IP_LITERAL: ["URL uses a raw IP address", "The URL points to an IP address instead of a regular domain, which is common for phishing or malware downloads."],
+    URL_PUNYCODE: ["Punycode internationalized domain detected", "This domain uses xn-- encoding and may imitate a well-known website."],
+    URL_AT_OBFUSCATION: ["URL uses an @ sign to disguise its destination", "Attackers may use a URL such as https://google.com@evil.example to hide the real destination domain."],
+    URL_SHORTENER: ["URL shortener hides the destination", "This service redirects to an unknown URL. Verify the source before opening it."],
+    URL_SUSPICIOUS_TLD: ["High-risk top-level domain detected", "This type of low-cost or recently created top-level domain is often used in short-lived phishing campaigns."],
+    URL_EXCESS_SUBDOMAINS: ["Unusually many subdomains", "Multiple subdomain levels can place brand-like text in a misleading position."],
+    URL_BRAND_IMPERSONATION: ["Possible impersonation of a well-known brand", "The URL contains a brand name, but its main domain is not the official domain."],
+    URL_PHISHING_KEYWORDS: ["Sensitive or commonly used phishing keywords found", "Detected keywords: " + String(evidence.detail || "").replace(/^偵測到：/, "").replace(/[。]$/, "") + "."],
+    URL_UNUSUAL_PORT: ["Non-standard port used", "Legitimate websites rarely serve traffic on ports other than 80 or 443."],
+    URL_EXCESS_LENGTH: ["URL is unusually long", "Long URLs may hide the true domain or include confusing parameters."],
+  };
+  const translated = translations[evidence.rule_id];
+  if (!translated) return evidence;
+  if (evidence.rule_id === "ARCHIVE_CONTAINS_EXECUTABLE" || evidence.rule_id === "URL_PHISHING_KEYWORDS") {
+    return { ...evidence, title: translated[0], detail: translated[1] };
+  }
+  if (evidence.rule_id === "EMAIL_RISKY_URL") {
+    return { ...evidence, title: translated[0], detail: translated[1] };
+  }
+  if (evidence.rule_id === "TEXT_STEALTH_OBFUSCATION") {
+    const findings = String(evidence.detail || "").replace(/^偵測內容：/, "").replace(/。$/, "");
+    const highConfidence = evidence.detail.includes("高信心風險");
+    return {
+      ...evidence,
+      title: "Text obfuscation or direction-control indicators detected",
+      detail: `Findings: ${findings}. ${highConfidence ? "Invisible or direction-control characters remain high-confidence risk indicators." : "URL encoding or Base64 alone is not enough to determine malicious intent; corroborating behavior is needed."}`,
+    };
+  }
+  let title = translated[0];
+  let detail = translated[1];
+  if (["SCRIPT_ENCODED_PS", "SCRIPT_DOWNLOAD_EXEC", "SCRIPT_PERSISTENCE", "SCRIPT_DEFENDER_BYPASS", "SCRIPT_EXEC_HIDDEN"].includes(evidence.rule_id)) {
+    if (evidence.title.includes("低信心提及")) title += " (low-confidence mention)";
+    if (evidence.detail.includes("此為非執行腳本格式")) {
+      detail += " This is not an executable script format; mentioning a command does not prove it ran, so the signal was down-weighted.";
+    }
+  }
+  return { ...evidence, title, detail };
 }
 
 /* ---------- OVERVIEW ---------- */
@@ -712,12 +806,40 @@ async function loadDashboard(refresh = false, quiet = false, focusActionId = "")
     showDashboardActionToast(state.lang === "zh" ? "正在執行一鍵體檢…" : "Running quick checkup…", "running");
     if (refreshBtn) refreshBtn.disabled = true;
     try {
-      const res = await api("/api/dashboard/quick-scan", { method: "POST" });
+      let progress = await api("/api/dashboard/quick-scan", { method: "POST" });
+      let lastProgressMessage = "";
+      while (progress.status === "queued" || progress.status === "running") {
+        const elapsed = Math.floor(progress.elapsed_seconds || 0);
+        const progressMessage = state.lang === "zh"
+          ? progress.phase === "discovering"
+            ? `正在尋找最新檔案…（${elapsed} 秒）`
+            : progress.phase === "posture"
+              ? `正在檢查 Windows 安全狀態…（${elapsed} 秒）`
+              : progress.total_files
+                ? `正在檢查第 ${Math.min(progress.total_files, progress.completed_files + 1)} / ${progress.total_files} 個檔案：${progress.current_file || ""}（${elapsed} 秒）`
+                : `沒有可掃描檔案，正在檢查系統狀態…（${elapsed} 秒）`
+          : progress.phase === "discovering"
+            ? `Finding recent files… (${elapsed}s)`
+            : progress.phase === "posture"
+              ? `Checking Windows security status… (${elapsed}s)`
+              : progress.total_files
+                ? `Checking file ${Math.min(progress.total_files, progress.completed_files + 1)} of ${progress.total_files}: ${progress.current_file || ""} (${elapsed}s)`
+                : `No eligible files; checking system status… (${elapsed}s)`;
+        if (progressMessage !== lastProgressMessage) {
+          showDashboardActionToast(progressMessage, "running");
+          lastProgressMessage = progressMessage;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 750));
+        progress = await api(`/api/dashboard/quick-scan/${encodeURIComponent(progress.job_id)}`);
+      }
+      if (progress.status !== "completed") {
+        throw new Error(state.lang === "zh" ? "體檢失敗，請稍後再試。" : progress.error || "Quick checkup failed.");
+      }
       await loadDashboard(false, true, "heroQuickScan");
       showDashboardActionToast(
         state.lang === "zh"
-          ? `體檢完成：${res.threats_found} 個可疑項目`
-          : `Checkup complete: ${res.threats_found} suspicious items`,
+          ? `體檢完成：已檢查 ${progress.scanned_files} / ${progress.total_files} 個檔案，發現 ${progress.threats_found} 個可疑項目${progress.error_count ? `，${progress.error_count} 個檔案無法檢查` : ""}`
+          : `Checkup complete: scanned ${progress.scanned_files}/${progress.total_files} files, found ${progress.threats_found} suspicious items${progress.error_count ? `; ${progress.error_count} could not be scanned` : ""}`,
         "success"
       );
     } catch (err) {
@@ -829,16 +951,17 @@ function renderTechDetails(inc) {
   };
   const assessmentMap = new Map((inc.evidence_assessments || []).map((item) => [item.rule_id, item]));
   const evHtml = (inc.evidence || []).map((e) => {
+    const localizedEvidence = localizeEvidenceItem(e);
     const assessment = assessmentMap.get(e.rule_id);
     return `
     <div class="ev-row">
       <div class="row-between wrap">
-        <strong style="font-size:12px">${esc(e.title)}</strong>
+        <strong style="font-size:12px">${esc(localizedEvidence.title)}</strong>
         <div class="row gap-xs wrap"><code>${esc(e.rule_id)}${e.weight ? ` +${e.weight}` : ""}</code>
           ${assessment ? `<span class="badge ${assessment.classification === "behavior" ? "risk-medium" : "st-open"}">${esc(assessmentNames[assessment.classification] || assessmentNames.unclear)}</span>` : ""}
         </div>
       </div>
-      <div class="list-sub">${esc(e.detail)}</div>
+      <div class="list-sub">${esc(localizedEvidence.detail)}</div>
       ${assessment ? `<div class="assessment-note"><span>${esc(assessment.rationale)}</span>${assessment.quote ? `<blockquote>「${esc(assessment.quote)}」</blockquote>` : ""}</div>` : ""}
     </div>`;
   }).join("");

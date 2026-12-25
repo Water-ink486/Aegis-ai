@@ -827,7 +827,17 @@ def test_dashboard_quick_scan_scans_watch_dir(monkeypatch, tmp_path):
 
     res = client.post("/api/dashboard/quick-scan")
     assert res.status_code == 200
+    started = res.json()
+    assert started["status"] in ("queued", "running")
+    assert started["job_id"]
+
+    res = client.get(f"/api/dashboard/quick-scan/{started['job_id']}")
+    assert res.status_code == 200
     body = res.json()
+    assert body["status"] == "completed"
+    assert body["phase"] == "complete"
+    assert body["total_files"] == 2
+    assert body["completed_files"] == 2
     assert body["scanned_files"] == 2
     assert body["threats_found"] == 1
 
