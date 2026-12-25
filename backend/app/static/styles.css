@@ -188,6 +188,30 @@ body {
   cursor: pointer; border: 1px solid transparent; text-decoration: none;
   transition: all 0.16s ease;
 }
+.btn.is-loading { cursor: wait; opacity: 0.78; }
+.btn-spinner {
+  width: 13px; height: 13px; flex: 0 0 13px;
+  border: 2px solid currentColor; border-right-color: transparent;
+  border-radius: 50%;
+  animation: btnSpin 0.75s linear infinite;
+}
+@keyframes btnSpin {
+  to { transform: rotate(360deg); }
+}
+.action-progress {
+  display: inline-flex; align-items: center; gap: 8px;
+  color: var(--muted); font-size: 12px;
+}
+.action-progress::before {
+  content: ""; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--accent); box-shadow: 0 0 0 0 var(--accent-soft);
+  animation: actionPulse 1.2s ease-out infinite;
+}
+@keyframes actionPulse {
+  0% { box-shadow: 0 0 0 0 var(--accent-soft); }
+  70% { box-shadow: 0 0 0 7px transparent; }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
 .btn:active { transform: scale(0.98); }
 .btn-primary { background: var(--accent-solid); color: var(--accent-ink); box-shadow: 0 4px 12px rgba(14, 165, 233, 0.22); }
 .btn-primary:hover { filter: brightness(1.08); }

@@ -331,6 +331,16 @@ function animateNumber(el, target, duration = 550) {
   requestAnimationFrame(tick);
 }
 
+function setDashboardActionLoading(btn, loading, label) {
+  if (!btn) return;
+  btn.disabled = loading;
+  btn.classList.toggle("is-loading", loading);
+  btn.setAttribute("aria-busy", loading ? "true" : "false");
+  if (loading) {
+    btn.innerHTML = `<span class="btn-spinner" aria-hidden="true"></span><span>${esc(label)}</span>`;
+  }
+}
+
 function localizePostureCheck(check) {
   if (state.lang === "zh") return check;
   const labels = {
@@ -661,22 +671,57 @@ async function loadDashboard(refresh = false) {
   });
   $("#heroQuickScan").onclick = async () => {
     const btn = $("#heroQuickScan");
-    btn.disabled = true;
+    const refreshBtn = $("#heroRefresh");
+    const notice = $("#quickScanNotice");
+    setDashboardActionLoading(btn, true, state.lang === "zh" ? "正在體檢…" : "Checking…");
+    if (refreshBtn) refreshBtn.disabled = true;
+    if (notice) {
+      notice.textContent = state.lang === "zh" ? "正在檢查最新檔案與系統風險…" : "Checking recent files and system risks…";
+      notice.className = "action-progress mt-xs";
+      notice.classList.remove("hidden");
+    }
     try {
       const res = await api("/api/dashboard/quick-scan", { method: "POST" });
       await loadDashboard(false);
-      const notice = $("#quickScanNotice");
-      if (notice) {
-        notice.textContent = state.lang === "zh"
+      const nextNotice = $("#quickScanNotice");
+      if (nextNotice) {
+        nextNotice.textContent = state.lang === "zh"
           ? `已完成快速體檢：檢查 ${res.scanned_files} 個最新檔案，發現 ${res.threats_found} 個可疑項目。`
           : `Quick checkup done: scanned ${res.scanned_files} recent files, found ${res.threats_found} suspicious items.`;
-        notice.classList.remove("hidden");
+        nextNotice.className = "list-sub mt-xs";
+      }
+    } catch (err) {
+      if (notice) {
+        notice.textContent = state.lang === "zh" ? "體檢失敗，請稍後再試。" : "Checkup failed. Please try again.";
+        notice.className = "alert alert-error mt-xs";
       }
     } finally {
-      btn.disabled = false;
+      setDashboardActionLoading(btn, false, t("btn_quick_scan"));
+      if (refreshBtn) refreshBtn.disabled = false;
     }
   };
-  $("#heroRefresh").onclick = () => loadDashboard(true);
+  $("#heroRefresh").onclick = async () => {
+    const btn = $("#heroRefresh");
+    const quickBtn = $("#heroQuickScan");
+    const notice = $("#quickScanNotice");
+    setDashboardActionLoading(btn, true, state.lang === "zh" ? "正在重新檔查…" : "Re-checking…");
+    if (quickBtn) quickBtn.disabled = true;
+    if (notice) {
+      notice.textContent = state.lang === "zh" ? "正在重新讀取系統與安全狀態…" : "Refreshing system and security status…";
+      notice.className = "action-progress mt-xs";
+      notice.classList.remove("hidden");
+    }
+    try {
+      await loadDashboard(true);
+    } catch (err) {
+      setDashboardActionLoading(btn, false, t("btn_recheck"));
+      if (quickBtn) quickBtn.disabled = false;
+      if (notice) {
+        notice.textContent = state.lang === "zh" ? "重新檢查失敗，請稍後再試。" : "Re-check failed. Please try again.";
+        notice.className = "alert alert-error mt-xs";
+      }
+    }
+  };
   $("#heroToggleWatch").onclick = async () => { await api("/api/monitor/toggle", { method: "POST" }); loadDashboard(); };
   $("#heroDropDemo").onclick = async () => { await api("/api/monitor/demo-drop", { method: "POST" }); loadDashboard(); };
   document.querySelectorAll("[data-open-inc]").forEach((b) => (b.onclick = () => openIncidentInHistory(b.dataset.openInc)));
