@@ -84,21 +84,12 @@ def health_check() -> dict:
         db_ready = False
     sample_count = len([p for p in SAMPLES_DIR.iterdir() if p.is_file()]) if SAMPLES_DIR.exists() else 0
     cloud_configured = settings.active_provider in ("adaption", "openai_compat")
-    ocr_ready = False
-    try:
-        import pytesseract
-        import PIL  # noqa: F401
-        pytesseract.get_tesseract_version()
-        ocr_ready = True
-    except Exception:
-        ocr_ready = False
     checks = {
         "backend": True,
         "database": db_ready,
         "watcher": watcher_manager.is_running,
         "deterministic_scanner": True,
         "demo_samples": sample_count > 0,
-        "ocr": ocr_ready,
         "cloud_ai": bool(consent and cloud_configured),
     }
     return {

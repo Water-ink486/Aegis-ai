@@ -63,9 +63,9 @@ cd backend
 
 > Download Guard (`Downloads` folder monitoring via `watchdog`) starts automatically with the backend and pops a Windows notification when a medium/high-risk file arrives.
 
-### Scan a Scam Screenshot
+### Scan QR Codes in Images
 
-Open **Smart Scan → File**, upload a PNG/JPG screenshot, and AEGIS extracts visible text locally to check for recruitment scams, credential requests, suspicious URLs, and prompt injection. QR codes in images are checked separately when the optional QR decoder is installed. The scan page shows whether OCR is ready; on Windows, install Tesseract with `winget install --id UB-Mannheim.TesseractOCR -e`, then restart AEGIS. The executable must be available on `PATH`. Docker images install Tesseract automatically. If cloud AI consent is enabled, the existing privacy and redaction rules still apply to scan analysis.
+Open **Smart Scan → File** and upload a PNG/JPG to check QR-encoded URLs when the optional OpenCV decoder is installed. AEGIS does not extract or analyze ordinary text visible in images. If cloud AI consent is enabled, the existing privacy and redaction rules still apply to decoded-link analysis.
 
 > An optional React + Vite + Tailwind frontend source is also available under `frontend/` (useful in WSL / Linux / GitHub Codespaces).
 

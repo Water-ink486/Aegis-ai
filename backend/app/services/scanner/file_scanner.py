@@ -12,9 +12,7 @@ from collections import Counter
 from pathlib import Path
 
 from app.schemas import EvidenceItem, ScanResultEvidence
-from app.services.scanner.qr_scanner import extract_qr_urls_from_bytes
-from app.services.scanner.ocr_scanner import extract_text_from_image, is_image_filename
-from app.services.scanner.email_scanner import scan_email
+from app.services.scanner.qr_scanner import IMAGE_EXTENSIONS, extract_qr_urls_from_bytes
 from app.services.scanner.document_text import (
     MAX_DOCUMENT_BYTES,
     extract_document_text,
@@ -25,7 +23,7 @@ from app.services.scanner.text_norm import detect_obfuscation, detect_prompt_inj
 from app.services.scanner.url_scanner import scan_url
 
 EICAR_SHA256 = "275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f"
-MAX_IMAGE_ANALYSIS_BYTES = 25 * 1024 * 1024
+MAX_QR_IMAGE_BYTES = 25 * 1024 * 1024
 
 EXECUTABLE_EXTENSIONS = {
     ".exe", ".dll", ".scr", ".bat", ".cmd", ".ps1", ".vbs", ".vbe",
@@ -391,41 +389,7 @@ def _analyze_file_core(
             )
         )
 
-    ocr_result: dict[str, object] = {"available": False, "engine": "not-an-image", "text": "", "char_count": 0}
-    if is_image_filename(filename):
-        if image_bytes is not None:
-            ocr_result = extract_text_from_image(filename, image_bytes)
-        elif size > MAX_IMAGE_ANALYSIS_BYTES:
-            ocr_result["engine"] = "image-too-large"
-        ocr_text = str(ocr_result.get("text") or "")
-        if ocr_text:
-            sample_text = f"{sample_text}\n{ocr_text}"
-            text_scan = scan_email(subject=filename, sender="", body=ocr_text)
-            prompt_injection = prompt_injection or text_scan.prompt_injection
-            for item in text_scan.evidence:
-                evidence.append(
-                    EvidenceItem(
-                        rule_id=f"OCR_{item.rule_id}",
-                        category="image_text",
-                        severity=item.severity,
-                        weight=round(item.weight * 0.75),
-                        title=f"OCR 圖片文字：{item.title}",
-                        detail=f"影像文字經 OCR 辨識後偵測到可疑特徵。{item.detail}",
-                    )
-                )
-
-            evidence.append(
-                EvidenceItem(
-                    rule_id="OCR_TEXT_EXTRACTED",
-                    category="image_text",
-                    severity="info",
-                    weight=0,
-                    title="已從圖片擷取文字並進行靜態分析",
-                    detail=f"引擎：{ocr_result.get('engine')}；共辨識 {ocr_result.get('char_count')} 個字元。",
-                )
-            )
-
-    # 8. QR Code phishing inspection for images (if OpenCV available)
+    # QR Code phishing inspection for images (if OpenCV is available)
     qr_urls = extract_qr_urls_from_bytes(filename, image_bytes or head_bytes)
     for qr_url in qr_urls[:2]:
         qr_res = scan_url(qr_url)
@@ -526,13 +490,6 @@ def _analyze_file_core(
         metadata["authenticode_status"] = signature_meta.get("Status", "")
     if qr_urls:
         metadata["qr_urls"] = qr_urls
-    if is_image_filename(filename):
-        metadata["ocr"] = {
-            "available": bool(ocr_result.get("available")),
-            "engine": str(ocr_result.get("engine") or "unavailable"),
-            "char_count": int(ocr_result.get("char_count") or 0),
-        }
-
     return ScanResultEvidence(
         target_type="file",
         target_label=filename,
@@ -555,7 +512,7 @@ def scan_file_bytes(filename: str, data: bytes, *, file_path: str | None = None)
         head_bytes=data[:512_000],
         file_path=file_path,
         zip_source=io.BytesIO(data) if data[:2] == b"PK" else None,
-        image_bytes=data if is_image_filename(filename) and len(data) <= MAX_IMAGE_ANALYSIS_BYTES else None,
+        image_bytes=data if Path(filename).suffix.lower() in IMAGE_EXTENSIONS and len(data) <= MAX_QR_IMAGE_BYTES else None,
         document_bytes=data if supports_document_text(filename) and len(data) <= MAX_DOCUMENT_BYTES else None,
     )
 
@@ -577,7 +534,7 @@ def scan_file_path(path: Path) -> ScanResultEvidence:
     head_bytes = b"".join(head_chunks)
     size = path.stat().st_size
     image_bytes = None
-    if is_image_filename(path.name) and size <= MAX_IMAGE_ANALYSIS_BYTES:
+    if path.suffix.lower() in IMAGE_EXTENSIONS and size <= MAX_QR_IMAGE_BYTES:
         image_bytes = path.read_bytes()
     document_bytes = None
     if supports_document_text(path.name) and size <= MAX_DOCUMENT_BYTES:

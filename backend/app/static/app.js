@@ -11,14 +11,10 @@ const I18N = {
     tab_url: "網址",
     tab_msg: "郵件 / 訊息",
     drop_title: "點這裡上傳檔案",
-    drop_sub: "上限 25MB；支援一般檔案與圖片",
-    image_scan_title: "圖片截圖掃描",
-    image_scan_help: "上傳 PNG / JPG，檢查圖片文字中的詐騙訊息、可疑網址與 QR Code。",
-    image_scan_privacy: "OCR 在本機辨識；雲端 AI 僅依「防護設定」的同意狀態使用。",
-    ocr_checking: "檢查 OCR…",
-    ocr_ready: "OCR 可用",
-    ocr_missing: "OCR 未安裝",
-    ocr_install_hint: "Windows：執行 winget install --id UB-Mannheim.TesseractOCR -e，安裝後重新啟動 AEGIS。QR Code 掃描仍可使用。",
+    drop_sub: "上限 25MB；支援一般檔案與圖片中的 QR Code 連結",
+    image_scan_title: "圖片 QR Code 檢查",
+    image_scan_help: "上傳 PNG / JPG，檢查 QR Code 中的網址；不會辨識圖片中的一般文字。",
+    image_scan_privacy: "QR Code 解析需要選用 OpenCV；雲端 AI 仍遵循同意設定。",
     demo_samples: "快速 Demo 測試樣本",
     preset_phish_url: "釣魚網址範例",
     preset_safe_url: "正常網址範例",
@@ -134,14 +130,10 @@ const I18N = {
     tab_url: "URL",
     tab_msg: "Email / Chat",
     drop_title: "Click to upload a file",
-    drop_sub: "Up to 25MB; supports files and images",
-    image_scan_title: "Image screenshot scan",
-    image_scan_help: "Upload PNG / JPG to check image text, suspicious links, and QR codes.",
-    image_scan_privacy: "OCR runs locally; cloud AI follows your consent setting.",
-    ocr_checking: "Checking OCR…",
-    ocr_ready: "OCR available",
-    ocr_missing: "OCR not installed",
-    ocr_install_hint: "Windows: run winget install --id UB-Mannheim.TesseractOCR -e, then restart AEGIS. QR scanning still works.",
+    drop_sub: "Up to 25MB; supports files and QR-coded links in images",
+    image_scan_title: "Image QR Code check",
+    image_scan_help: "Upload PNG/JPG to check QR-coded URLs; ordinary visible text in images is not read.",
+    image_scan_privacy: "QR decoding requires optional OpenCV; cloud analysis still follows your consent setting.",
     demo_samples: "Quick Demo Samples",
     preset_phish_url: "Phishing URL sample",
     preset_safe_url: "Safe URL sample",
@@ -339,7 +331,6 @@ function switchPage(page) {
   if (page === "dashboard") loadDashboard();
   if (page === "scan") {
     loadSamples();
-    loadImageScanStatus();
   }
   if (page === "history") loadHistory();
 }
@@ -898,27 +889,6 @@ async function loadSamples() {
       body: JSON.stringify({ path: b.dataset.samplePath }),
     }));
   });
-}
-
-async function loadImageScanStatus() {
-  const badge = $("#ocrStatus");
-  if (!badge) return;
-  badge.textContent = t("ocr_checking");
-  badge.className = "badge st-open";
-  try {
-    const health = await api("/api/health");
-    const ready = Boolean(health.readiness?.checks?.ocr);
-    badge.textContent = ready ? t("ocr_ready") : t("ocr_missing");
-    badge.className = `badge ${ready ? "risk-safe" : "risk-medium"}`;
-    $("#ocrHelp").textContent = ready ? "" : t("ocr_install_hint");
-    badge.title = ready
-      ? (state.lang === "zh" ? "圖片文字會在本機擷取並檢查" : "Image text is extracted and checked locally")
-      : t("ocr_install_hint");
-  } catch {
-    badge.textContent = t("ocr_missing");
-    badge.className = "badge risk-medium";
-    $("#ocrHelp").textContent = t("ocr_install_hint");
-  }
 }
 
 async function runScan(fn) {
