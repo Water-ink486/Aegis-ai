@@ -29,6 +29,7 @@ from app.services.quarantine import quarantine_file
 from app.services.scanner.text_norm import redact_pii
 
 _auto_q_lock = threading.Lock()
+_incident_write_lock = threading.Lock()
 _auto_q_timestamps: list[float] = []
 AUTO_Q_WINDOW_SECONDS = 600.0
 AUTO_Q_BURST_LIMIT = 5
@@ -144,6 +145,34 @@ def row_to_incident(row: Any, quarantine_item_id: str | None = None) -> Incident
     )
 
 
+def _find_open_automatic_file_incident(
+    scan: ScanResultEvidence,
+    source: str,
+    conn: Any | None = None,
+) -> IncidentResponse | None:
+    if source not in {"watchdog", "quick_scan"} or scan.target_type != "file" or not scan.target_path or not scan.sha256:
+        return None
+    if conn is None:
+        with get_conn() as connection:
+            return _find_open_automatic_file_incident(scan, source, connection)
+    row = conn.execute(
+        """
+        SELECT * FROM incidents
+        WHERE target_type = 'file' AND target_path = ? AND sha256 = ?
+          AND status = 'open' AND source IN ('watchdog', 'quick_scan')
+        ORDER BY created_at DESC LIMIT 1
+        """,
+        (scan.target_path, scan.sha256),
+    ).fetchone()
+    if row is None:
+        return None
+    q_row = conn.execute(
+        "SELECT id FROM quarantine_items WHERE incident_id = ? AND status = 'quarantined' ORDER BY quarantined_at DESC LIMIT 1",
+        (row["id"],),
+    ).fetchone()
+    return row_to_incident(row, quarantine_item_id=q_row["id"] if q_row else None)
+
+
 def run_incident_pipeline(
     scan: ScanResultEvidence,
     *,
@@ -152,6 +181,9 @@ def run_incident_pipeline(
     language: str = "zh",
 ) -> IncidentResponse:
     """DETECT -> ANALYZE -> DECIDE -> RESPOND (3-level policy; AI never executes directly)."""
+    existing = _find_open_automatic_file_incident(scan, source)
+    if existing:
+        return existing
     memories = find_similar_incidents(scan.target_type, scan.sha256)
     memory_summary = build_memory_summary(memories)
     host_or_sender = str(scan.metadata.get("host") or scan.metadata.get("sender_domain") or scan.metadata.get("sender") or "")
@@ -177,76 +209,82 @@ def run_incident_pipeline(
     if source_url:
         stored_metadata["source_url"] = source_url
 
-    with get_conn() as conn:
-        conn.execute(
-            """
-            INSERT INTO incidents (
-                id, source, target_type, target_label, target_path, sha256,
-                rule_score, final_score, risk_level, prompt_injection,
-                evidence_json, ai_summary, ai_impact, threat_reasons_json, semantic_evidence_json, evidence_assessments_json, metadata_json,
-                action_steps_json, post_click_steps_json, explanations_json, suggested_action, ai_provider,
-                ai_confidence, pii_redacted_count, feedback_adjustment, script_summary, source_url,
-                status, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)
-            """,
-            (
-                incident_id,
-                source,
-                scan.target_type,
-                scan.target_label,
-                scan.target_path,
-                scan.sha256,
-                scan.rule_score,
-                final_score,
-                risk_level,
-                1 if injection_detected else 0,
-                json.dumps([e.model_dump() for e in scan.evidence], ensure_ascii=False),
-                analysis.plain_summary,
-                analysis.potential_impact,
-                json.dumps(list(dict.fromkeys(analysis.threat_reasons + analysis.semantic_evidence)), ensure_ascii=False),
-                json.dumps(analysis.semantic_evidence, ensure_ascii=False),
-                json.dumps([item.model_dump() for item in analysis.evidence_assessments], ensure_ascii=False),
-                json.dumps(stored_metadata, ensure_ascii=False),
-                json.dumps(analysis.action_steps, ensure_ascii=False),
-                json.dumps(post_click, ensure_ascii=False),
-                json.dumps(analysis.explanations.model_dump(), ensure_ascii=False),
-                suggested_action,
-                provider,
-                analysis.confidence,
-                pii_redacted_count,
-                applied_discount,
-                script_summary,
-                source_url,
-                now,
-                now,
-            ),
-        )
-        log_audit(
-            conn,
-            actor="system",
-            action="scan",
-            incident_id=incident_id,
-            detail={
-                "source": source,
-                "target_type": scan.target_type,
-                "target_label": scan.target_label,
-                "rule_score": scan.rule_score,
-                "prompt_injection": injection_detected,
-            },
-        )
-        log_audit(
-            conn,
-            actor="ai",
-            action="analyze",
-            incident_id=incident_id,
-            detail={
-                "provider": provider,
-                "final_score": final_score,
-                "risk_level": risk_level,
-                "suggested_action": suggested_action,
-            },
-        )
-        conn.commit()
+    with _incident_write_lock:
+        with get_conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            existing = _find_open_automatic_file_incident(scan, source, conn)
+            if existing:
+                conn.rollback()
+                return existing
+            conn.execute(
+                """
+                INSERT INTO incidents (
+                    id, source, target_type, target_label, target_path, sha256,
+                    rule_score, final_score, risk_level, prompt_injection,
+                    evidence_json, ai_summary, ai_impact, threat_reasons_json, semantic_evidence_json, evidence_assessments_json, metadata_json,
+                    action_steps_json, post_click_steps_json, explanations_json, suggested_action, ai_provider,
+                    ai_confidence, pii_redacted_count, feedback_adjustment, script_summary, source_url,
+                    status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)
+                """,
+                (
+                    incident_id,
+                    source,
+                    scan.target_type,
+                    scan.target_label,
+                    scan.target_path,
+                    scan.sha256,
+                    scan.rule_score,
+                    final_score,
+                    risk_level,
+                    1 if injection_detected else 0,
+                    json.dumps([e.model_dump() for e in scan.evidence], ensure_ascii=False),
+                    analysis.plain_summary,
+                    analysis.potential_impact,
+                    json.dumps(list(dict.fromkeys(analysis.threat_reasons + analysis.semantic_evidence)), ensure_ascii=False),
+                    json.dumps(analysis.semantic_evidence, ensure_ascii=False),
+                    json.dumps([item.model_dump() for item in analysis.evidence_assessments], ensure_ascii=False),
+                    json.dumps(stored_metadata, ensure_ascii=False),
+                    json.dumps(analysis.action_steps, ensure_ascii=False),
+                    json.dumps(post_click, ensure_ascii=False),
+                    json.dumps(analysis.explanations.model_dump(), ensure_ascii=False),
+                    suggested_action,
+                    provider,
+                    analysis.confidence,
+                    pii_redacted_count,
+                    applied_discount,
+                    script_summary,
+                    source_url,
+                    now,
+                    now,
+                ),
+            )
+            log_audit(
+                conn,
+                actor="system",
+                action="scan",
+                incident_id=incident_id,
+                detail={
+                    "source": source,
+                    "target_type": scan.target_type,
+                    "target_label": scan.target_label,
+                    "rule_score": scan.rule_score,
+                    "prompt_injection": injection_detected,
+                },
+            )
+            log_audit(
+                conn,
+                actor="ai",
+                action="analyze",
+                incident_id=incident_id,
+                detail={
+                    "provider": provider,
+                    "final_score": final_score,
+                    "risk_level": risk_level,
+                    "suggested_action": suggested_action,
+                },
+            )
+            conn.commit()
 
     # 3-level Response Policy: observe | notify (default) | auto
     response_mode = str(get_setting("response_mode", "notify"))

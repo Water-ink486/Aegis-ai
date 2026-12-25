@@ -18,6 +18,7 @@ const I18N = {
     ocr_checking: "檢查 OCR…",
     ocr_ready: "OCR 可用",
     ocr_missing: "OCR 未安裝",
+    ocr_install_hint: "Windows：執行 winget install --id UB-Mannheim.TesseractOCR -e，安裝後重新啟動 AEGIS。QR Code 掃描仍可使用。",
     demo_samples: "快速 Demo 測試樣本",
     preset_phish_url: "釣魚網址範例",
     preset_safe_url: "正常網址範例",
@@ -91,6 +92,9 @@ const I18N = {
     pi_blocked: "已擋下 AI 注入攻擊",
     btn_quarantine: "核准隔離（可復原）",
     quarantine_unavailable: "來源檔案已不存在或上傳檔案已過期，無法隔離。",
+    relink_source: "重新上傳原始檔（驗證 SHA-256）",
+    relink_hash_mismatch: "重新上傳的檔案與原始 SHA-256 不符。",
+    relink_success: "SHA-256 驗證成功，現在可以核准隔離。",
     btn_ask_this: "問 AI 這件事",
     btn_view_vault: "查看隔離區",
     tech_details: "查看技術細節（規則證據 / 雜湊 / 引擎）",
@@ -137,6 +141,7 @@ const I18N = {
     ocr_checking: "Checking OCR…",
     ocr_ready: "OCR available",
     ocr_missing: "OCR not installed",
+    ocr_install_hint: "Windows: run winget install --id UB-Mannheim.TesseractOCR -e, then restart AEGIS. QR scanning still works.",
     demo_samples: "Quick Demo Samples",
     preset_phish_url: "Phishing URL sample",
     preset_safe_url: "Safe URL sample",
@@ -209,6 +214,9 @@ const I18N = {
     pi_blocked: "Prompt Injection Blocked",
     btn_quarantine: "Approve Quarantine (Reversible)",
     quarantine_unavailable: "The source file is missing or the upload has expired, so it cannot be quarantined.",
+    relink_source: "Re-upload original file (verify SHA-256)",
+    relink_hash_mismatch: "The uploaded file does not match the original SHA-256.",
+    relink_success: "SHA-256 verified. You can now approve quarantine.",
     btn_ask_this: "Ask AI about this",
     btn_view_vault: "Open Vault",
     tech_details: "Technical details (rules / hash / engine)",
@@ -256,6 +264,10 @@ function applyTheme() {
 const $ = (s) => document.querySelector(s);
 const t = (k) => I18N[state.lang][k] ?? k;
 const esc = (s) => String(s ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+const displayPath = (path) => String(path ?? "")
+  .replace(/^[A-Za-z]:\\Users\\[^\\]+/i, "%USERPROFILE%")
+  .replace(/^\/Users\/[^/]+/i, "~")
+  .replace(/^\/home\/[^/]+/i, "~");
 
 async function api(url, opts = {}) {
   const headers = new Headers(opts.headers || {});
@@ -278,6 +290,7 @@ function localizeErrorMessage(message) {
     "上傳次數過多，請稍後再試。": "Too many uploads. Please try again later.",
     "檔案超過 25MB MVP 掃描上限": "The file exceeds the 25 MB scan limit.",
     "檔案超過上傳儲存空間上限": "The file exceeds the upload storage limit.",
+    "重新上傳的檔案與原始 SHA-256 不符。": t("relink_hash_mismatch"),
     "請輸入要掃描的網址": "Enter a URL to scan.",
     "請輸入要分析的郵件內容": "Enter the email or message to analyze.",
     "找不到指定的安全事件": "Security incident not found.",
@@ -681,7 +694,7 @@ async function loadDashboard(refresh = false, quiet = false, focusActionId = "")
           <strong class="row gap-xs" style="font-size:12px"><span class="live-dot ${data.monitor_running ? "" : "off"}"></span>${esc(t("watch_title"))}</strong>
           <span class="badge ${data.monitor_running ? "risk-safe" : "st-dismissed"}">${data.monitor_running ? t("watch_on") : t("watch_off")}</span>
         </div>
-        <div class="list-sub mono truncate mt-xs" title="${esc(data.watch_dir)}">${esc(data.watch_dir)}</div>
+        <div class="list-sub mono truncate mt-xs" title="${esc(displayPath(data.watch_dir))}">${esc(displayPath(data.watch_dir))}</div>
         <div class="row gap-xs mt-sm">
           <button class="btn ${data.monitor_running ? "btn-danger" : "btn-primary"}" style="flex:1" id="heroToggleWatch">
             ${data.monitor_running ? t("btn_watch_stop") : t("btn_watch_start")}
@@ -738,7 +751,7 @@ async function loadDashboard(refresh = false, quiet = false, focusActionId = "")
           <div class="row gap-sm wrap">
             <span class="badge ${cfg.cloud_ai_consent ? "risk-low" : "st-dismissed"}">${state.lang === "zh" ? (cfg.cloud_ai_consent ? "雲端 AI 已同意（PII 遮罩）" : "僅使用本機 AI") : (cfg.cloud_ai_consent ? "Cloud AI consented (PII masked)" : "Local AI only")}</span>
           </div>
-          <div class="list-sub mono">${state.lang === "zh" ? "監控資料夾：" : "Watched folders: "}${esc((cfg.watch_folders || [data.watch_dir]).join(" · "))}</div>
+          <div class="list-sub mono">${state.lang === "zh" ? "監控資料夾：" : "Watched folders: "}${esc((cfg.watch_folders || [data.watch_dir]).map(displayPath).join(" · "))}</div>
           ${(daily.pending_suggestions || []).length ? `
           <div class="stack-xs">
             <div class="label-sm">${t("pending_suggestions")}</div>
@@ -897,12 +910,14 @@ async function loadImageScanStatus() {
     const ready = Boolean(health.readiness?.checks?.ocr);
     badge.textContent = ready ? t("ocr_ready") : t("ocr_missing");
     badge.className = `badge ${ready ? "risk-safe" : "risk-medium"}`;
+    $("#ocrHelp").textContent = ready ? "" : t("ocr_install_hint");
     badge.title = ready
       ? (state.lang === "zh" ? "圖片文字會在本機擷取並檢查" : "Image text is extracted and checked locally")
-      : (state.lang === "zh" ? "需安裝 Tesseract OCR；QR 掃描仍可獨立運作" : "Install Tesseract OCR; QR scanning can work independently");
+      : t("ocr_install_hint");
   } catch {
     badge.textContent = t("ocr_missing");
     badge.className = "badge risk-medium";
+    $("#ocrHelp").textContent = t("ocr_install_hint");
   }
 }
 
@@ -1003,6 +1018,34 @@ function renderTechDetails(inc) {
     </details>`;
 }
 
+function attachRelinkSource(inc, selector, scanView) {
+  const input = $(selector);
+  if (!input) return;
+  const button = $(`${selector.replace("File", "Button")}`);
+  if (button) button.onclick = () => input.click();
+  input.onchange = async () => {
+    const file = input.files?.[0];
+    if (!file) return;
+    const form = new FormData();
+    form.append("file", file);
+    input.disabled = true;
+    try {
+      const updated = await api(`/api/incidents/${inc.id}/relink-source`, { method: "POST", body: form });
+      if (scanView) {
+        renderScanResult(updated, t("relink_success"));
+      } else {
+        await selectIncidentDetail(inc.id);
+        showAlert($("#historyMessage"), t("relink_success"), true);
+      }
+    } catch (err) {
+      if (scanView) showAlert($("#scanError"), err.message, false);
+      else showAlert($("#historyError"), err.message, false);
+    } finally {
+      if (input.isConnected) input.disabled = false;
+    }
+  };
+}
+
 function renderAudienceExplanations(inc) {
   const x = inc.explanations || {};
   if (!x.general && !x.senior && !x.technical) return "";
@@ -1044,7 +1087,7 @@ function renderScanResult(inc, notice = "") {
       </div>
 
       ${notice ? `<div class="alert alert-ok">${esc(notice)}</div>` : ""}
-      ${inc.quarantine_unavailable ? `<div class="alert alert-error">${esc(t("quarantine_unavailable"))}</div>` : ""}
+      ${inc.quarantine_unavailable ? `<div class="alert">${esc(t("quarantine_unavailable"))}</div><button class="btn btn-ghost" id="scanRelinkButton">${esc(t("relink_source"))}</button><input id="scanRelinkFile" type="file" hidden>` : ""}
       ${fallbackNotice}
 
       <div class="summary-hero">
@@ -1090,6 +1133,7 @@ function renderScanResult(inc, notice = "") {
       loadDashboard().catch(() => {});
     };
   }
+  attachRelinkSource(inc, "#scanRelinkFile", true);
   if ($("#btnUndoAutoQ")) {
     $("#btnUndoAutoQ").onclick = async () => {
       await api(`/api/quarantine/${inc.quarantine_item_id}/restore`, { method: "POST" });
@@ -1231,7 +1275,7 @@ async function selectIncidentDetail(id) {
         <button class="btn btn-ghost ${inc.user_feedback === "missed_threat" ? "active-warn" : ""}" id="fbMissedBtn">🚩 ${esc(t("fb_missed"))}</button>
         <button class="btn btn-ghost" id="fbAppealBtn">${esc(t("fb_appeal"))}</button>
       </div>
-      ${inc.quarantine_unavailable ? `<div class="alert alert-error">${esc(t("quarantine_unavailable"))}</div>` : ""}
+      ${inc.quarantine_unavailable ? `<div class="alert">${esc(t("quarantine_unavailable"))}</div><button class="btn btn-ghost" id="historyRelinkButton">${esc(t("relink_source"))}</button><input id="historyRelinkFile" type="file" hidden>` : ""}
       ${renderAudienceExplanations(inc)}
       ${renderTechDetails(inc)}
     </div>
@@ -1248,6 +1292,7 @@ async function selectIncidentDetail(id) {
       loadDashboard().catch(() => {});
     };
   }
+  attachRelinkSource(inc, "#historyRelinkFile", false);
   $("#histAskBtn").onclick = () => openAssistant(inc);
   $("#fbTrueBtn").onclick = async () => {
     await api(`/api/incidents/${inc.id}/feedback`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ feedback: "true_positive" }) });

@@ -1,15 +1,19 @@
 from __future__ import annotations
 
 import json
+import hashlib
+import os
 import uuid
 import re
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from urllib.parse import urlparse
-from fastapi import APIRouter, Header, HTTPException, Query, Request
+from fastapi import APIRouter, File, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import JSONResponse, PlainTextResponse
 
 from app import config as app_config
 from app.db import get_conn, log_audit, utc_now_iso, verify_audit_chain
+from app.api.scan import _check_upload_rate, _cleanup_uploads
 from app.schemas import (
     AssistantChatRequest,
     AssistantChatResponse,
@@ -92,6 +96,68 @@ def get_incident_detail(incident_id: str) -> IncidentDetailResponse:
     if detail is None:
         raise HTTPException(status_code=404, detail="找不到指定的安全事件")
     return detail
+
+
+@router.post("/incidents/{incident_id}/relink-source", response_model=IncidentResponse)
+async def relink_incident_source(
+    incident_id: str,
+    request: Request,
+    file: UploadFile = File(...),
+) -> IncidentResponse:
+    incident = get_incident_by_id(incident_id)
+    if incident is None:
+        raise HTTPException(status_code=404, detail="找不到指定的安全事件")
+    if incident.target_type != "file" or incident.status not in ("open", "restored") or not incident.sha256:
+        raise HTTPException(status_code=409, detail="此事件目前不允許重新連結來源檔案。")
+    if incident.can_quarantine:
+        raise HTTPException(status_code=409, detail="來源檔案仍可使用，無需重新上傳。")
+
+    _check_upload_rate(request.client.host if request.client else "unknown")
+    _cleanup_uploads()
+    uploads_dir = app_config.UPLOADS_DIR
+    uploads_dir.mkdir(parents=True, exist_ok=True)
+    stored_bytes = sum(path.stat().st_size for path in uploads_dir.iterdir() if path.is_file())
+    temp_path = uploads_dir / f"{uuid.uuid4().hex}.part"
+    saved_path = uploads_dir / f"{uuid.uuid4().hex}_relinked{Path(file.filename or '').suffix.lower()}"
+    digest = hashlib.sha256()
+    total = 0
+    linked = False
+    try:
+        with temp_path.open("wb") as output:
+            while chunk := await file.read(1024 * 1024):
+                total += len(chunk)
+                if total > app_config.settings.MAX_UPLOAD_BYTES:
+                    raise HTTPException(status_code=413, detail="檔案超過 25MB MVP 掃描上限")
+                if stored_bytes + total > app_config.settings.MAX_UPLOAD_STORAGE_BYTES:
+                    raise HTTPException(status_code=413, detail="檔案超過上傳儲存空間上限")
+                digest.update(chunk)
+                output.write(chunk)
+        if digest.hexdigest() != incident.sha256:
+            raise HTTPException(status_code=409, detail="重新上傳的檔案與原始 SHA-256 不符。")
+        os.replace(temp_path, saved_path)
+        now = utc_now_iso()
+        with get_conn() as conn:
+            conn.execute(
+                "UPDATE incidents SET target_path = ?, updated_at = ? WHERE id = ?",
+                (str(saved_path.resolve()), now, incident_id),
+            )
+            log_audit(
+                conn,
+                actor="user",
+                action="relink_source",
+                incident_id=incident_id,
+                detail={"sha256": incident.sha256},
+            )
+            conn.commit()
+        linked = True
+        updated = get_incident_by_id(incident_id)
+        if updated is None:
+            raise HTTPException(status_code=404, detail="找不到指定的安全事件")
+        return updated
+    finally:
+        temp_path.unlink(missing_ok=True)
+        if not linked:
+            saved_path.unlink(missing_ok=True)
 
 
 @router.get("/incidents/{incident_id}/similar")

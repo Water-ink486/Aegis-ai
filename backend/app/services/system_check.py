@@ -64,9 +64,34 @@ def collect_windows_posture() -> tuple[int, list[PostureCheckItem], str]:
                 if sig_age > 7:
                     detail += " 建議更新病毒碼。"
             else:
-                detail = "Windows Defender 即時防護或防毒引擎處於關閉狀態！"
-                status = "critical"
-                impact = -30
+                av_ok, av_out = _run_ps(
+                    "try { @(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct "
+                    "-ErrorAction Stop | Select-Object -ExpandProperty displayName) | ConvertTo-Json -Compress "
+                    "} catch { 'UNAVAILABLE' }"
+                )
+                registered_products: list[str] = []
+                if av_ok and av_out and av_out != "UNAVAILABLE":
+                    try:
+                        parsed_products = json.loads(av_out)
+                        if isinstance(parsed_products, str):
+                            registered_products = [parsed_products]
+                        elif isinstance(parsed_products, list):
+                            registered_products = parsed_products
+                    except (TypeError, json.JSONDecodeError):
+                        registered_products = []
+                third_party = [
+                    str(name) for name in registered_products
+                    if isinstance(name, str) and "defender" not in name.lower()
+                ]
+                if third_party:
+                    detail = (
+                        f"Windows Defender 即時防護未啟用；安全中心已登記第三方防毒："
+                        f"{', '.join(third_party)}。AEGIS 無法驗證其即時防護狀態。"
+                    )
+                    status, impact = "warning", 0
+                else:
+                    detail = "Windows Defender 即時防護或防毒引擎處於關閉狀態！"
+                    status, impact = "critical", -30
             score += impact
             checks.append(
                 PostureCheckItem(
