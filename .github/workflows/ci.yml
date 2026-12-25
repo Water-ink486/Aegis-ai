@@ -24,7 +24,7 @@ jobs:
 
       - name: Run pytest suite
         working-directory: backend
-        run: pytest -v
+        run: python -m pytest -v
 
       - name: Run Red-Team & False-Positive benchmark
         working-directory: backend
